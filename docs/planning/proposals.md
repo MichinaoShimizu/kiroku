@@ -28,6 +28,51 @@ Status: proposed · adopted #<issue> · declined <reason> · deferred <until / w
 - <mismatch for /source-audit, /price-update or /quality-audit>
 ```
 
+## 2026-11-29 — all at 03652f5 (v5.3.0)
+
+### Upstream versions seen
+| Agent | Version | Changes that matter to users |
+|---|---|---|
+| Claude Code | 2.1.332 (CHANGELOG) | Skills from MCP servers (`server:skill`, beta); `PreSkillShellCommand` hook; compaction recovery fixes; CLAUDE.md was sent twice after moving into `.claude/worktrees` (inflated input before 2.1.332); content fallback moves a flagged session to another model until `/model`; `default` model steps down instead of failing. Prices unchanged |
+| Codex | codex-rs 1f43c02..8b2a4a4 (2026-11-29); release 0.172.0, 0.174.0-alpha.1–9 | No change to token, rate-limit, credits, effort, goal or compaction fields. TUI side chats are saved as their own threads (`thread_source: "tui_side_chat"`); declined or failed approvals are recorded as completed command items. Prices unchanged; GPT-5.6 Sol promotion still ends 2026-11-30 |
+| Kiro IDE / CLI | IDE 1.5.11 (patches to 1.5.49), CLI 3.6.0–3.6.2 | `/compact <instructions>` (3.6), `SubagentStop` hook, hook output over 3,000 characters saved to a file; models page (2026-11-27) lists multipliers and two-tier context surcharges; lower reasoning effort uses fewer credits; Sonnet 4.0 EOL |
+| Kiro Crew | 0.14.0 (source at 0.15.0, unreleased; HEAD b04a38d8) | Usage rows carry `context_sum`; subagent `cost_samples.jsonl` (memory and CPU, not credits); Claude-backend subagents may record the bare alias `opus` / `sonnet` |
+
+### Proposals
+| ID | Title | Axes | Score | Size | Status |
+|---|---|---|---|---|---|
+| P-202612-1 | "Estimated cost with no commit or PR" in Worth a look also counts Codex | cost, literacy | 3.0 | S | proposed |
+| P-202611-3 | Usage limit hits in the day report (carried; now split by agent) | cost, literacy | 2.0 | S | proposed |
+| P-202611-4 | Codex reasoning effort per turn in the session view (carried) | cost, literacy | 1.5 | M | proposed (still needs a `/source-audit` row first) |
+| P-202612-2 | Session review: files and lines edited by AI, for agents that record them | literacy | 1.0 | S | proposed (candidate) |
+| P-202611-5 | Kiro Crew compactions from the crew log (carried) | cost, literacy | 0.5 | M | proposed (candidate) |
+
+Status: proposed · adopted #<issue> · declined <reason> · deferred <until / waiting for>
+
+Notes:
+- P-202612-1: `idleOf` (internal/web/js/review.js:15-17) keeps only `/claude/i` sessions and checks `commits || prs`; its comment says only Claude Code records output. Since #583, Codex records AI `git commit` / `git push` calls with their results (`ran*` in `PRActions`, internal/core/output.go:190-193) and PRs (internal/source/prs.go), and insight.js:653 already uses `ranCommits`. The smallest form changes `idleOf` to Claude Code and Codex with `commits || ranCommits || prs`; Codex has USD cost, so the $1 / 40% / $2 thresholds keep their meaning. Kiro stays out (credits, no USD; V2 and Crew results are "?"). Later: the Output card row "Claude Code sessions that reached a commit or PR" (insight.js:748) for the same agents, which changes wording on purpose chosen in v5.3.0, so it is a separate decision. The finding keeps its "fine for research or discussion" hedge.
+- P-202611-3: limits mean different things per agent (Claude Code counts API 429s and spend budgets; Codex leaves out plans without Codex; Crew counts `usage_limit` only), and reset times are local times for Codex but the error's own text for Claude Code. So the day report lists hits per agent with the reset source labelled, and leaves the row out (not 0) when none of the day's sessions are from Claude Code, Codex or Kiro Crew. Reuse `limitHits` / `limitReset` (review.js:3, 10-14); the session review's "Usage limit hits" wording (session.js:272). Goes through `/report-eval`.
+- P-202611-4: unchanged. Kiro's models page now says lower effort uses fewer credits, but no Kiro history field for effort is known; Claude Code is still unconfirmed. A missing value is the model's default (not shown as a level); `none` is a real level.
+- P-202612-2: `sessionNumbers` (session.js:263-274) has no files or lines edited by AI, though the session view shows them (session.js:137-139). Show the rows only where `records(s.source, "files")`; Kiro `editCode` keeps no text and Kiro SQLite is "?". Low value while the AI also reads the history file; goes through `/report-eval`.
+
+### Updates to earlier proposals
+- P-202611-1: adopted #569 (PR #579, v5.3.0)
+- P-202611-2: adopted #570 (PR #580, v5.3.0)
+- P-202611-3, -4, -5: no issue yet; still proposed
+
+### Not proposed
+- Count AI `git commit` in Codex and Kiro — already done in #583 (`rancommit`, internal/gitlog/gitlog.go:323-333)
+- "Expensive models for light work" in Kiro credits — kept out in P-202611-1; credits have no USD thresholds and Kiro models are often `auto`; no new evidence
+- Prompts of 4,000+ characters in the session review — oversized prompts stopped being flagged (CHANGELOG), and the prompt judges prompts by what followed, not by length
+- PRs created, merged or reviewed as a count in the session review — already in its timed events (`reviewEvents`, session.js:249-259)
+- Names of failing checks, unresolved threads or assignee search on the Pull requests page — changes the one fixed `gh` question (SECURITY.md); needs a recorded decision, and the page is days old
+- A user-set budget line — no evidence of need yet beyond the guide's "read it next to your budget"
+
+### Passed on
+- `/source-audit`: Codex TUI side chats (`thread_source: "tui_side_chat"`, protocol.rs:3270) — check whether they carry `forked_from_id` / `parent_thread_id`, or are counted as separate sessions with copied history; Codex declined or failed approvals as completed command items (not output, but check nothing counts them); Kiro Crew `context_sum` (Not read) and the bare `opus` / `sonnet` alias in a model field (price lookup); Claude Code MCP skills named `server:skill` in transcripts; where Kiro IDE Remote SSH, Dev Container and cloud sessions keep history
+- `/price-update`: GPT-5.6 Sol promotion ends 2026-11-30 (due 2026-12-01; the page does not yet say what applies after); Foundry retires Sonnet 4, Opus 4 and Opus 4.1 (still in the price table, Docs only)
+- `/quality-audit` (docs): docs/upstream/agents.md still lists Kiro Crew 0.13.1 and Kiro IDE "1.5"
+
 ## 2026-11-24 — all at 1a5487b (v5.1.1)
 
 First run; no earlier proposals to update.
