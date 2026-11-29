@@ -461,7 +461,9 @@ Not every agent's history records everything kiroku shows. Active time, Focus bl
 | Usage limit hits | ✓ | ✓ | — | — | ✓ | — |
 | Compactions | ✓ | ✓ | — | — | — | ✓ (latest only) |
 | Files edited by AI (session details) | ✓ | ✓ | ✓ | ✓ | — (listed for conversations kept in the kiro-cli history) | ✓ |
+| Lines edited by AI (session details) | ✓ | ✓ | Partly (`editCode` keeps no text, so its edits count 0) | ✓ | — (counted for conversations kept in the kiro-cli history) | Not verified (its format is closed source) |
 | Subagents | ✓ | ✓ | — | — | ✓ | — |
+| Git commits and pushes AI ran (a `git commit` or `git push` tool call that succeeded) | ✓ | ✓ | ✓ | — | — | ✓ |
 | Outputs (AI commits, sessions that reached a commit or PR, cost per commit) | ✓ | — | — | — | — | — |
 | Pull requests created, merged or reviewed by AI | ✓ | ✓ | ✓ | — | — | ✓ |
 | Tokens and estimated cost | ✓ | ✓ | — | — | Partly (backends other than kiro-cli) | — |
@@ -469,6 +471,8 @@ Not every agent's history records everything kiroku shows. Active time, Focus bl
 | Long conversations | ✓ | ✓ | — | — | Partly (backends other than kiro-cli) | — |
 | Resume command | ✓ | ✓ | ✓ (`kiro-cli chat --v3 --resume-id`) | ✓ | — (shown for conversations kept in the kiro-cli history) | ✓ |
 | History retention and `kiroku serve --archive` | ✓ | — | — | — | ✓ | — |
+| Deletes old history by default ([History retention](#history-retention)) | After 30 days | No | No | No | After 30 days (`sessions/archive/`) | No |
+| To keep it longer | `cleanupPeriodDays` in `~/.claude/settings.json`, or `kiroku serve --archive on` | — | — | — | `session.archive_retention_days` in `~/.kiro/crew/config.local.json`, or `kiroku serve --archive on` | — |
 
 Why an agent doesn't record a metric is in [What history records](sources.md#what-history-records).
 
