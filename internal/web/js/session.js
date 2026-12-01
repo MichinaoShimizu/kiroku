@@ -105,6 +105,7 @@ const icoNode = k => { const ns = "http://www.w3.org/2000/svg", svg = document.c
 const relPath = (f, root) => { f = String(f || ""); root = String(root || "").replace(/[\\/]+$/, ""); return root && f.startsWith(root + "/") ? f.slice(root.length + 1) : f; }; // プロジェクトの中なら、プロジェクトからのパス
 /* コードの変更（kiroku serve の /edits）: AI が編集のツールで変えた差分を、その編集のときのプロンプトの下に置く。
    押したときだけ履歴から読む。差分の中身は他人の書いたコードや文も入るので、テキストとしてだけ出す */
+const CODE_FOLD = 6; // これより多くのファイルを変えたプロンプトは、コードの変更を 1 行に畳む
 async function toggleCode(s, b){
   const ol = (b.closest(".sflow") || $("#panel")).querySelector(".tl"); if (!ol || b.disabled) return;
   if (b.getAttribute("aria-pressed") === "true"){ ol.querySelectorAll("li.code").forEach(li => li.remove()); b.setAttribute("aria-pressed", "false"); return; }
@@ -114,19 +115,32 @@ async function toggleCode(s, b){
     (j.edits || []).forEach(e => { let pi = -1; s.prompts.forEach((p, i) => { if (p.t && p.t <= e.t) pi = i; }); if (!groups.has(pi)) groups.set(pi, []); groups.get(pi).push(e); });
     if (!groups.size){ toast(t("No code changes found in this session's history."), 4000); return; }
     const prs = [...ol.querySelectorAll("li.pr")];
+    const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }; // 差分は信頼できない文なので、textContent だけで組む
+    const n = v => Math.max(0, +v) || 0, pm = (ad, rm) => { const c = el("span", "cn"); c.append(el("b", "ca", "+" + commas(ad)), " ", el("b", "cr", "−" + commas(rm))); return c; };
+    const diff = e => { const pre = el("pre", "diff");
+      (Array.isArray(e.lines) ? e.lines : []).forEach(l => { const op = String(l).charAt(0), x = String(l).slice(1);
+        pre.append(op === "@" ? el("span", "dh", x ? "@@ " + x : "⋯") : el("span", op === "+" ? "da" : op === "-" ? "dr" : "dc", op === "+" || op === "-" ? op + " " + x : "  " + x)); });
+      if (e.more) pre.append(el("span", "dh", t("… {n} more lines", {n: commas(e.more)}))); return pre; };
     groups.forEach((es, pi) => {
-      const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }; // 差分は信頼できない文なので、textContent だけで組む
+      // プロンプトごとに、ファイル単位でまとめる（同じファイルを何度も直しても 1 行）。変えた行の多い順に並べ、大きな変更を上に
+      const byFile = new Map();
+      es.forEach(e => { const k = String(e.file || ""); if (!byFile.has(k)) byFile.set(k, {file: k, es: [], ad: 0, rm: 0, fail: 0}); const f = byFile.get(k); f.es.push(e); if (e.failed) f.fail++; else { f.ad += n(e.added); f.rm += n(e.removed); } }); // 失敗した編集は、変えた行に数えない
+      const files = [...byFile.values()].sort((x, y) => (y.ad + y.rm) - (x.ad + x.rm)), tad = files.reduce((t, f) => t + f.ad, 0), trm = files.reduce((t, f) => t + f.rm, 0);
       const li = el("li", "code"), next = prs.find(x => +x.dataset.pi > pi); li.hidden = next ? next.hidden : false;
       const av = el("span", "av rpav"); av.setAttribute("aria-hidden", "true"); av.append(icoNode("edit"));
-      const body = el("div", "cbody"); body.append(el("div", "chd", t("Code changed by AI · {n}", {n: plural(es.length, "edit")})));
-      es.forEach(e => { const d = el("details", "cedit" + (e.failed ? " cfail" : "")), sm = el("summary"), f = el("span", "mono cfile", relPath(e.file, s.projectPath)), cn = el("span", "cn");
-        f.title = String(e.file || ""); cn.append(el("b", "ca", "+" + (Math.max(0, +e.added) || 0)), " ", el("b", "cr", "−" + (Math.max(0, +e.removed) || 0)));
-        sm.append(el("time", "", hm(e.t)), f, cn); if (e.failed) sm.append(el("span", "pkind", t("Failed")));
-        const pre = el("pre", "diff");
-        (Array.isArray(e.lines) ? e.lines : []).forEach(l => { const op = String(l).charAt(0), x = String(l).slice(1);
-          pre.append(op === "@" ? el("span", "dh", x ? "@@ " + x : "⋯") : el("span", op === "+" ? "da" : op === "-" ? "dr" : "dc", op === "+" || op === "-" ? op + " " + x : "  " + x)); });
-        if (e.more) pre.append(el("span", "dh", t("… {n} more lines", {n: commas(e.more)})));
-        d.append(sm, pre); body.append(d); });
+      const list = el("div", "cfiles");
+      files.forEach(f => { const d = el("details", "cedit" + (f.fail === f.es.length ? " cfail" : "")), sm = el("summary"), name = el("span", "mono cfile", relPath(f.file, s.projectPath));
+        name.title = f.file; sm.append(name);
+        if (f.es.length > 1) sm.append(el("span", "cnum", t("{n} edits", {n: f.es.length})));
+        sm.append(pm(f.ad, f.rm)); if (f.fail) sm.append(el("span", "pkind", f.es.length > 1 ? t("{n} failed", {n: f.fail}) : t("Failed")));
+        d.append(sm);
+        f.es.forEach(e => { if (f.es.length > 1){ const h = el("div", "cstep" + (e.failed ? " cfail" : "")); h.append(el("time", "", hm(e.t)), pm(n(e.added), n(e.removed))); if (e.failed) h.append(el("span", "pkind", t("Failed"))); d.append(h); }
+          d.append(diff(e)); });
+        list.append(d); });
+      const body = el("div", "cbody"), head = t("Code changed by AI · {files} · {edits}", {files: plural(files.length, "file"), edits: plural(es.length, "edit")});
+      if (files.length > CODE_FOLD){ // ファイルが多いときは 1 行に畳む（会話の流れを押し流さない）
+        const all = el("details", "cmany"), sm = el("summary", "chd"); sm.append(el("span", "", head), pm(tad, trm)); all.append(sm, list); body.append(all);
+      } else { const h = el("div", "chd"); h.append(el("span", "", head), pm(tad, trm)); body.append(h, list); }
       if (j.cut) body.append(el("p", "note", t("Only the first edits are shown.")));
       li.append(av, body);
       ol.insertBefore(li, next || null);

@@ -1393,7 +1393,14 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 /* コードの変更（/edits）: AI の側に置く。差分は横に流さず、長い行は折り返す */
 .tl li.code{align-items:flex-start}
 .tl li.code .cbody{min-width:0;flex:1;font-family:var(--sans,inherit);background:var(--surface-2);border-radius:14px;padding:8px 12px}
-.tl li.code .chd{color:var(--ink-2);font-size:var(--fs-xs);margin-bottom:4px}
+.tl li.code .chd{display:flex;align-items:baseline;gap:8px;color:var(--ink-2);font-size:var(--fs-xs);margin-bottom:4px}
+.tl li.code .chd .cn{margin-left:auto}
+.tl li.code details.cmany>summary.chd{cursor:pointer;margin:0;padding:2px 0}
+.tl li.code details.cmany[open]>summary.chd{margin-bottom:4px}
+.tl li.code .cnum{flex:none;font-size:var(--fs-xs);color:var(--ink-2)}
+.tl li.code .cstep{display:flex;align-items:baseline;gap:8px;font-size:var(--fs-xs);color:var(--ink-2);margin-top:6px}
+.tl li.code .cstep .cn{margin-left:0}
+.tl li.code .cstep.cfail time{text-decoration:line-through}
 .tl li.code details+details{border-top:1px solid var(--line)}
 .tl li.code summary{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:4px 0;min-width:0}
 .tl li.code summary time{flex:none;font-size:var(--fs-xs);color:var(--ink-2)}
@@ -1405,3 +1412,6 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 .tl li.code pre.diff>span{display:block;padding:0 10px}
 .tl li.code .da{background:rgba(46,160,67,.18);color:#c8f5d5}.tl li.code .dr{background:rgba(248,81,73,.18);color:#ffd2cf}
 .tl li.code .dc{color:var(--ink-2)}.tl li.code .dh{color:var(--acc-ink);opacity:.8}
+.tl li.code summary{list-style:none}.tl li.code summary::-webkit-details-marker{display:none}
+.tl li.code summary::before{content:"";flex:none;width:6px;height:6px;margin:0 2px 2px 0;border:solid var(--ink-2);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s var(--ease)} /* 開け閉めできる印（flex にすると既定の三角が消えるので） */
+.tl li.code details[open]>summary::before{transform:rotate(45deg)}
