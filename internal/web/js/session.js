@@ -100,6 +100,8 @@ function detail(s){
     const first = shown.find(li => li.classList.contains("pr")); if (first) first.focus(); }; // 出した最初のプロンプトへ（フォーカスを失わないように）
   bindCopy(P);
 }
+const icoNode = k => { const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"); svg.setAttribute("class", "ic"); svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true"); // 印（ICON_PATH は kiroku の固定の SVG）を DOM で
+  new DOMParser().parseFromString(`<svg xmlns="${ns}">${ICON_PATH[k] || ""}</svg>`, "image/svg+xml").documentElement.childNodes.forEach(c => svg.append(document.importNode(c, true))); return svg; };
 const relPath = (f, root) => { f = String(f || ""); root = String(root || "").replace(/[\\/]+$/, ""); return root && f.startsWith(root + "/") ? f.slice(root.length + 1) : f; }; // プロジェクトの中なら、プロジェクトからのパス
 /* コードの変更（kiroku serve の /edits）: AI が編集のツールで変えた差分を、その編集のときのプロンプトの下に置く。
    押したときだけ履歴から読む。差分の中身は他人の書いたコードや文も入るので、テキストとしてだけ出す */
@@ -113,9 +115,20 @@ async function toggleCode(s, b){
     if (!groups.size){ toast(t("No code changes found in this session's history."), 4000); return; }
     const prs = [...ol.querySelectorAll("li.pr")];
     groups.forEach((es, pi) => {
-      const li = document.createElement("li"); li.className = "code";
-      const next = prs.find(x => +x.dataset.pi > pi); li.hidden = next ? next.hidden : false;
-      li.innerHTML = `<span class="av rpav" aria-hidden="true">${ico("edit")}</span><div class="cbody"><div class="chd">${esc(t("Code changed by AI · {n}", {n: plural(es.length, "edit")}))}</div>${es.map(e => `<details class="cedit${e.failed ? " cfail" : ""}"><summary><time>${hm(e.t)}</time><span class="mono cfile" title="${esc(e.file)}">${esc(relPath(e.file, s.projectPath))}</span><span class="cn"><b class="ca">+${+e.added || 0}</b> <b class="cr">−${+e.removed || 0}</b></span>${e.failed ? `<span class="pkind">${esc(t("Failed"))}</span>` : ""}</summary><pre class="diff">${(e.lines || []).map(l => { const op = String(l).charAt(0), x = String(l).slice(1); return op === "@" ? `<span class="dh">${esc(x ? "@@ " + x : "⋯")}</span>` : `<span class="${op === "+" ? "da" : op === "-" ? "dr" : "dc"}">${esc(op === " " ? "  " + x : op + " " + x)}</span>`; }).join("")}${e.more ? `<span class="dh">${esc(t("… {n} more lines", {n: commas(e.more)}))}</span>` : ""}</pre></details>`).join("")}${j.cut ? `<p class="note">${esc(t("Only the first edits are shown."))}</p>` : ""}</div>`;
+      const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }; // 差分は信頼できない文なので、textContent だけで組む
+      const li = el("li", "code"), next = prs.find(x => +x.dataset.pi > pi); li.hidden = next ? next.hidden : false;
+      const av = el("span", "av rpav"); av.setAttribute("aria-hidden", "true"); av.append(icoNode("edit"));
+      const body = el("div", "cbody"); body.append(el("div", "chd", t("Code changed by AI · {n}", {n: plural(es.length, "edit")})));
+      es.forEach(e => { const d = el("details", "cedit" + (e.failed ? " cfail" : "")), sm = el("summary"), f = el("span", "mono cfile", relPath(e.file, s.projectPath)), cn = el("span", "cn");
+        f.title = String(e.file || ""); cn.append(el("b", "ca", "+" + (Math.max(0, +e.added) || 0)), " ", el("b", "cr", "−" + (Math.max(0, +e.removed) || 0)));
+        sm.append(el("time", "", hm(e.t)), f, cn); if (e.failed) sm.append(el("span", "pkind", t("Failed")));
+        const pre = el("pre", "diff");
+        (Array.isArray(e.lines) ? e.lines : []).forEach(l => { const op = String(l).charAt(0), x = String(l).slice(1);
+          pre.append(op === "@" ? el("span", "dh", x ? "@@ " + x : "⋯") : el("span", op === "+" ? "da" : op === "-" ? "dr" : "dc", op === "+" || op === "-" ? op + " " + x : "  " + x)); });
+        if (e.more) pre.append(el("span", "dh", t("… {n} more lines", {n: commas(e.more)})));
+        d.append(sm, pre); body.append(d); });
+      if (j.cut) body.append(el("p", "note", t("Only the first edits are shown.")));
+      li.append(av, body);
       ol.insertBefore(li, next || null);
     });
     b.setAttribute("aria-pressed", "true");
