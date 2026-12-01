@@ -362,6 +362,56 @@ func (l *live) handler() http.Handler {
 			panic(http.ErrAbortHandler)
 		}
 	})
+	// /edits?id=<セッション ID> は、そのセッションで AI が編集のツールで変えたコードの差分（プロンプトの流れの「コードの変更」）。
+	// /history と同じく、読み込んだセッションの履歴ファイルだけを読み、押したときだけ読んで覚えておかない。
+	mux.HandleFunc("/edits", func(w http.ResponseWriter, r *http.Request) {
+		if !l.loaded(w) {
+			return
+		}
+		id := r.URL.Query().Get("id")
+		l.mu.RLock()
+		path := ""
+		for _, d := range l.snap.data {
+			if d.ID == id {
+				path = d.File
+				break
+			}
+		}
+		l.mu.RUnlock()
+		if path == "" || !source.CodeEditFile(path) && !source.SQLiteHistory(path) {
+			http.NotFound(w, r)
+			return
+		}
+		real, ok := l.allowed(path)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var edits []core.CodeEdit
+		var cut bool
+		var err error
+		if source.SQLiteHistory(path) { // Kiro CLI（SQLite）は全会話が 1 つのデータベースなので、この会話だけを読む
+			edits, cut, err = source.CodeEditsSQLite(real, id)
+		} else {
+			edits, cut, err = source.CodeEdits(real)
+		}
+		if err != nil && len(edits) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		if edits == nil {
+			edits = []core.CodeEdit{}
+		}
+		b, err := json.Marshal(struct {
+			Edits []core.CodeEdit `json:"edits"`
+			Cut   bool            `json:"cut,omitempty"`
+		}{edits, cut})
+		if err != nil {
+			http.Error(w, "could not encode", http.StatusInternalServerError)
+			return
+		}
+		send(w, "application/json", b)
+	})
 	// /prompt?id=<セッション ID>&i=<何件目> と /reply?… は、HTML には先頭だけを入れた依頼文・応答の全文を返す
 	// （依頼の流れの「全文を読み込む」）。
 	full := func(pick func(core.Prompt) string) http.HandlerFunc {
