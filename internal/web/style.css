@@ -493,7 +493,7 @@ button.more{display:block;text-align:left}
 .trow .n{text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .files{list-style:none;padding:0;margin:0;font:var(--fs-xs)/1.7 var(--mono);color:var(--ink-2)}
 .files li{display:flex;align-items:center;gap:6px}.files li>.ic{flex:none;color:var(--ink-3)}
-.files .fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left} /* 長いパスは頭を省いて、ファイル名を見せる */
+.files .fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* 長いパスは頭を省いて、ファイル名を見せる */
 .files .fp>span{direction:ltr;unicode-bidi:plaintext}
 .files .fp a:focus-visible,.drawer .gfiles span>a:focus-visible{outline-offset:-2px} /* 行は overflow:hidden なので、枠を内側に描いて切れないように */
 .drawer .gfiles span>.ic{color:var(--ink-3);margin-right:6px;vertical-align:-2px}
@@ -1390,3 +1390,18 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 .tlg .lg.bnow.sg::before{background:linear-gradient(90deg,var(--ink-2) 0 50%,color-mix(in oklab,var(--ink-2) 45%,var(--surface)) 50%)} /* 積み上げの棒：色はエージェント（グラフの下の凡例）。ここは濃い＝表示中・淡い＝過去だけを、エージェントの色に似ない灰色で */
 /* 履歴から来る名前（プロジェクト・題）の右から左の制御文字（U+202E など）が、まわりの文字（数字や時刻）の並びまで変えないよう、名前ごとに閉じる */
 .chip .cn, .run > *, .rlab, .srow b, .srow span{unicode-bidi:isolate}
+/* コードの変更（/edits）: AI の側に置く。差分は横に流さず、長い行は折り返す */
+.tl li.code{align-items:flex-start}
+.tl li.code .cbody{min-width:0;flex:1;font-family:var(--sans,inherit);background:var(--surface-2);border-radius:14px;padding:8px 12px}
+.tl li.code .chd{color:var(--ink-2);font-size:var(--fs-xs);margin-bottom:4px}
+.tl li.code details+details{border-top:1px solid var(--line)}
+.tl li.code summary{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:4px 0;min-width:0}
+.tl li.code summary time{flex:none;font-size:var(--fs-xs);color:var(--ink-2)}
+.tl li.code .cfile{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl li.code .cn{flex:none;margin-left:auto;font-size:var(--fs-xs)}
+.tl li.code .ca{color:#7ee2a8;font-weight:600}.tl li.code .cr{color:#ff9e9e;font-weight:600}
+.tl li.code .cfail .cfile{text-decoration:line-through}
+.tl li.code pre.diff{margin:4px 0 8px;padding:8px 0;max-height:420px;overflow:auto;background:var(--bg);border-radius:8px;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl li.code pre.diff>span{display:block;padding:0 10px}
+.tl li.code .da{background:rgba(46,160,67,.18);color:#c8f5d5}.tl li.code .dr{background:rgba(248,81,73,.18);color:#ffd2cf}
+.tl li.code .dc{color:var(--ink-2)}.tl li.code .dh{color:var(--acc-ink);opacity:.8}
