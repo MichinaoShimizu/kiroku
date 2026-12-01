@@ -55,7 +55,7 @@ func TestServeSecurityHeaders(t *testing.T) {
 	srv := httptest.NewServer(secureHeaders(sameOrigin("127.0.0.1:8484", nil, l.handler())))
 	defer srv.Close()
 	const host = "localhost:8484"
-	paths := []struct{ method, path string }{{"GET", "/"}, {"GET", "/data.json"}, {"GET", "/texts.json"}, {"GET", "/stamp"}, {"GET", "/history?id=s1"}, {"GET", "/prompt?id=s1&i=0"}, {"GET", "/reply?id=s1&i=0"}, {"POST", "/archive"}, {"GET", "/nope"}}
+	paths := []struct{ method, path string }{{"GET", "/"}, {"GET", "/data.json"}, {"GET", "/texts.json"}, {"GET", "/stamp"}, {"GET", "/history?id=s1"}, {"GET", "/prompt?id=s1&i=0"}, {"GET", "/reply?id=s1&i=0"}, {"GET", "/edits?id=s1"}, {"POST", "/archive"}, {"GET", "/nope"}}
 	for _, c := range paths { // 読み込み中（503 と読み込み中の画面）
 		_, _, h := fetchHost(t, c.method, srv.URL+c.path, host)
 		checkHeaders(t, "読み込み中の "+c.path, h)
@@ -213,5 +213,33 @@ func TestServeShellHasNoHistory(t *testing.T) {
 	}
 	if code, body, _ := fetchHost(t, "GET", srv.URL+"/", host); code != 200 || strings.Contains(body, title) {
 		t.Errorf("鍵つきでも / は骨組みだけ: %d", code)
+	}
+}
+
+// /edits も /history と同じく、読んでいる履歴の場所の下にある、読み込んだセッションの履歴ファイルだけを読む。
+// 中身を出さない会話（Kiro Crew の incognito・temporary。File が空）や、場所の外のファイル・リンクは 404。
+func TestServeEditsOnlyUnderRoots(t *testing.T) {
+	base := t.TempDir()
+	root, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")
+	for _, d := range []string{root, outside} {
+		os.MkdirAll(d, 0o700)
+	}
+	edit := `{"type":"assistant","timestamp":"2026-11-30T01:00:00Z","message":{"content":[{"type":"tool_use","id":"a","name":"Write","input":{"file_path":"/w/x","content":"<img src=x onerror=alert(1)>"}}]}}` + "\n"
+	in, out := filepath.Join(root, "in.jsonl"), filepath.Join(outside, "secret.jsonl")
+	os.WriteFile(in, []byte(edit), 0o600)
+	os.WriteFile(out, []byte(strings.Replace(edit, "<img", "SECRET<img", 1)), 0o600)
+	data := []*core.Session{{ID: "in", File: in}, {ID: "out", File: out}, {ID: "private", PrivateFiles: []string{in}},
+		{ID: "dots", File: filepath.Join(root, "..", "outside", "secret.jsonl")}, {ID: "notjsonl", File: filepath.Join(root, "in.txt")}}
+	l := &live{snap: snapshot{data: data}, ready: true, roots: []string{root}}
+	srv := httptest.NewServer(l.handler())
+	defer srv.Close()
+	code, body, h := fetchHost(t, "GET", srv.URL+"/edits?id=in", "")
+	if code != 200 || !strings.Contains(body, "u003cimg src=x") || strings.Contains(body, "<img") || !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
+		t.Errorf("in = %d %q %v", code, body, h)
+	}
+	for _, id := range []string{"out", "private", "dots", "notjsonl", "nope", ""} {
+		if code, body, _ := fetchHost(t, "GET", srv.URL+"/edits?id="+id, ""); code != 404 || strings.Contains(body, "SECRET") {
+			t.Errorf("%s = %d %q, want 404", id, code, body)
+		}
 	}
 }

@@ -378,7 +378,7 @@ func (l *live) handler() http.Handler {
 			}
 		}
 		l.mu.RUnlock()
-		if path == "" || !source.CodeEditFile(path) {
+		if path == "" || !source.CodeEditFile(path) && !source.SQLiteHistory(path) {
 			http.NotFound(w, r)
 			return
 		}
@@ -387,7 +387,14 @@ func (l *live) handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		edits, cut, err := source.CodeEdits(real)
+		var edits []core.CodeEdit
+		var cut bool
+		var err error
+		if source.SQLiteHistory(path) { // Kiro CLI（SQLite）は全会話が 1 つのデータベースなので、この会話だけを読む
+			edits, cut, err = source.CodeEditsSQLite(real, id)
+		} else {
+			edits, cut, err = source.CodeEdits(real)
+		}
 		if err != nil && len(edits) == 0 {
 			http.NotFound(w, r)
 			return
