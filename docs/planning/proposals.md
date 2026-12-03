@@ -28,6 +28,47 @@ Status: proposed · adopted #<issue> · declined <reason> · deferred <until / w
 - <mismatch for /source-audit, /price-update or /quality-audit>
 ```
 
+## 2026-12-02 — upstream at cd62b36 (v5.3.0)
+
+Upstream only. Earlier runs on 2026-11-27 (PR #584) and 2026-11-29 (PR #592) are not merged yet; their versions are the baseline here, and their IDs (up to P-202612-2) are not reused.
+
+### Upstream versions seen
+| Agent | Version | Changes that matter to users |
+|---|---|---|
+| Claude Code | 2.1.333 (2026-11-30), 2.1.334 (2026-12-01) | Auto-compact on current 1M models defaults to about 400K (`auto`, rolling out; model-config "Compaction near 400K on a 1M model"); `/autocompact` and a `/config` row set the window; `modelPricing` keys `cacheWrite5m`, `cacheWrite1h`, `longPrompt`; files are no longer re-attached after compaction; gateway spend-limit 429 carries `error_code: spend_limit_reached`; prompt-cache fixes (skills list resent on resume). No new models; prices unchanged |
+| Codex | 0.173.0 (stable, 2026-12-02); codex-rs 8b2a4a4..76d282a | `token_usage_record` gets an optional `model` per sampling request (protocol.rs:2629-2631); spend caps carry `unit` (`credit` / `usd`); MultiAgent V3 with a `stop_agent` tool; `codex cloud` / `codex apply` removed. GPT-5.6 Sol promotional price has ended (higher rates on the official page) |
+| Kiro IDE / CLI | IDE 1.6.2, 1.6.8; CLI 3.7.0, 3.7.1, 3.8.0 | Models Amazon Ergo (1.2x), GPT 6 Luna (0.2x / 0.4x over 272K), GPT 6.2 Astra (7.2x / 14.4x); CLI compacts before a request that would be too large; Kiro reviewer (`/review`, uses credits, storage undocumented); memory sync |
+| Kiro Crew | 0.14.0 announced; tags v0.15.0-rc.1/rc.2, v0.14.1-rc.1/rc.2; HEAD ae74380e | Usage-limit rows carry `meta.reset_at` (already in v0.14.0); subagents stopped at a limit write a usage row; Kiro's overage refusal now counts as `usage_limit`; `subagentCompletion.credits`; app guest entries in the crew log |
+
+### Proposals
+| ID | Title | Axes | Score | Size | Status |
+|---|---|---|---|---|---|
+| P-202612-3 | Reset time on Kiro Crew usage limit hits | dx, cost | 2.0 | S | proposed |
+| P-202612-4 | "Long conversations" no longer catches Claude Code sessions on 1M models that compact near 400K | cost, literacy | 2.0 | S | proposed (needs a decision on the threshold) |
+
+Status: proposed · adopted #<issue> · declined <reason> · deferred <until / waiting for>
+
+Notes:
+- P-202612-3: Crew writes `meta.reset_at` (ISO UTC) on `usage_limit` rows when the error carried a reset clause (`dashboard/chat_turn/recovery.py:341`, `:377-389`, in tag v0.14.0). kiroku keeps only `meta.kind` (internal/source/crew.go:1083-1094) and calls `s.Limit(r.t, "")` (crew.go:1455-1458); `core.Builder.LimitUntil` (internal/core/session.go:405) already serves Codex (P-202611-2). The value is Crew's reading of the error text (`limit_reset.py`, host time zone, capped at 8 days ahead), not a value from the service; the docs say so. Older rows and errors without a reset clause keep no reset time. Fix docs/sources.md:99 and the Usage limits row ("Crew gives no reset time"), docs/guide.md:325, i18n.js:299 and summary.js:35. Test with fractional seconds and `+00:00`. Checked in source by this run.
+- P-202612-4: `longCtxOf` needs a peak of at least half the model's window (`ctxPeakMin`, internal/web/js/review.js:22), 500K on 1M models. Claude Code 2.1.334 compacts those models near 400K by default (CHANGELOG.md:134; model-config "Compaction near 400K on a 1M model"), so their peaks stay under 500K and the rule stops flagging them, while docs/guide.md:326 (Compactions) still points to "Long conversations". The window is not in history (the setting, rolling out, and `compactMetadata.preTokens` is Not read, docs/sources.md:267), so kiroku can't tell 400K from 1M per session. Options for the maintainer: (a) cap the peak bar for Claude Code at a fixed value below 400K (e.g. 200K) when the window is 1M; (b) keep the rule and say in the Compactions and Long conversations text that from Claude Code 2.1.334 sessions on 1M models may compact near 400K and so may not be flagged; (c) both. Recommend (c). Wording says "may", never that the version caused more compactions.
+
+### Updates to earlier proposals
+- P-202611-1: adopted #569 (PR #579); P-202611-2: adopted #570 (PR #580)
+- P-202611-3, -4, -5, -6 to -9, P-202612-1, -2: no issue yet; still proposed (sections in PRs #584 and #592, not merged)
+- P-202611-4 (Codex effort): no change to `turn_context.effort` since the baseline
+
+### Not proposed
+- Per-response model for Codex `token_usage_record` — a reading fix, not a feature (passed on)
+- Kiro credit multipliers for Ergo, Luna, Astra — multipliers are Not carried; Kiro records credits itself
+- Kiro reviewer runs and their credits — where they are stored is undocumented (precondition 3)
+- Crew `subagentCompletion.credits` — credits already come from usage rows; counting both would double count
+- Claude Code `modelPricing` cache-write keys — kiroku uses `cost-state` as recorded; no new number to show
+
+### Passed on
+- `/price-update`: GPT-5.6 Sol promotional price ended; internal/core/usage.go:71, 104 (and the Flex / Fast rows) and docs/upstream/openai-pricing.md still hold the promotional rates; `PricesAsOf` is "2026-11"
+- `/source-audit`: Codex `token_usage_record.model` (b26c32c8) — price each record by its own model when present (codex.go:680-694 uses `cf.model`); Codex spend cap `unit` (`credit` / `usd`); Codex MultiAgent V3 `stop_agent` and how subagents are counted; Claude Code gateway 429 `spend_limit_reached` as a limit hit; Kiro model IDs and context windows for Ergo, GPT 6 Luna, GPT 6.2 Astra (internal/core/context.go); Kiro CLI 3.7 automatic compaction marker in V3 history; Crew overage refusal as `usage_limit`, and crew log `app:<name>` entries
+- `/quality-audit` (docs): docs/upstream/agents.md lists Kiro CLI 3.6, Kiro IDE 1.5 and Kiro Crew 0.13.1 (issue #593 open)
+
 ## 2026-11-24 — all at 1a5487b (v5.1.1)
 
 First run; no earlier proposals to update.
