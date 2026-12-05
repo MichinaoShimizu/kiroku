@@ -638,6 +638,37 @@ func TestLightOf(t *testing.T) {
 	}
 }
 
+// 長い会話（review.js の longCtxOf と ctxPeakMin。最大の文脈は、ウィンドウの半分か 200K の小さいほうから）
+func TestLongCtxOf(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node がないので省略")
+	}
+	src, err := jsFiles.ReadFile("js/review.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code []string
+	for _, re := range []string{`(?m)^const ctxPeakMin = .*$`, `(?ms)^function longCtxOf\(ws, we\)\{.*?; \}$`} {
+		m := regexp.MustCompile(re).FindString(strings.ReplaceAll(string(src), "\r\n", "\n"))
+		if m == "" {
+			t.Fatalf("review.js に %s が見つからない", re)
+		}
+		code = append(code, m)
+	}
+	cases, err := os.ReadFile(filepath.Join("testdata", "longctx_test.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "longctx.js")
+	if err := os.WriteFile(f, append([]byte(strings.Join(code, "\n")+"\n"), cases...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, f).CombinedOutput(); err != nil {
+		t.Errorf("longCtxOf が違う:\n%s", out)
+	}
+}
+
 // 最後のセッションの終わり（calendar.js の lastEnd。記録のない週・月から、記録のある最後の期間へ行くボタン）。
 // 25 万セッションでも動くこと（Math.max(...DATA.map(…)) は引数が多すぎて RangeError になっていた）
 func TestLastEnd(t *testing.T) {

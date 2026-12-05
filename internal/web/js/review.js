@@ -18,8 +18,9 @@ function idleOf(ws, we){ // 目安コストが大きいのにコミットも PR 
   return {xs, c: xs.reduce((t,s) => t + s.cost, 0)}; }
 function longCtxOf(ws, we){ // 会話が長くなり、1 回の応答で読む入力が大きく増えたセッション
   return DATA.filter(s => inP(s, ws, we) && s.ctx && s.ctx.length === 3 && s.ctx[0] > 0 && s.ctx[1] >= s.ctx[0] * 4 && s.ctx[2] >= ctxPeakMin(s) && s.cost >= 0.5).sort((a,b) => b.cost - a.cost); }
-// 長い会話とみなす最大の文脈：モデルのコンテキストウィンドウがわかれば、その半分（1M のモデルで 100K は長くないため）。わからなければ 100K
-const ctxPeakMin = s => s.ctxWindow > 0 ? s.ctxWindow * 0.5 : 1e5;
+// 長い会話とみなす最大の文脈：モデルのコンテキストウィンドウがわかれば、その半分（1M のモデルで 100K は長くないため）。ただし 200K を上限にする
+// （Claude Code 2.1.334 から、1M のモデルは既定で 400K 近くで要約するので、半分の 500K には届かない）。わからなければ 100K
+const ctxPeakMin = s => s.ctxWindow > 0 ? Math.min(s.ctxWindow * 0.5, 2e5) : 1e5;
 const mainModel = s => ((s.models || []).slice().sort((a,b) => b[1] - a[1])[0] || [""])[0];
 const pricey = s => /opus|fable|mythos/i.test(mainModel(s)); // 主なモデルが高いモデル（Opus 系・Fable 系・Mythos 系）か
 function lightOf(ws, we){ // 編集のない短いセッションで、高いモデル（Opus 系・Fable 系・Mythos 系）を使ったもの
@@ -219,7 +220,7 @@ function findList(w, pw, unit){
     add("friction", 18, tx("{sessions} with possible friction", ses(w.frictionN ?? w.friction.length)), tx("Rework is concentrated in a few sessions. Opening them usually hints at the cause"), tx("A session with 1+ correction or interruption, or 15+ prompts"), w.friction.map(f => f.id));
   const LC = longCtxOf(ws, we);
   if (LC.length){
-    add("longctx", 34, tx("{sessions} where the conversation grew long and the input read per response rose to {x}× the first part (peak {peak} tokens)", {...ses(LC.length), x: Math.round(Math.max(...LC.map(s => s.ctx[1] / s.ctx[0]))), peak: tok(Math.max(...LC.map(s => s.ctx[2])))}), tx("The longer a conversation, the more earlier context each response rereads, so similar prompts get heavier"), tx("Later input 4×+ the first part, peak at half the model's context window or more (100K+ tokens when the window is unknown), $0.5+"), LC.map(s => s.id));
+    add("longctx", 34, tx("{sessions} where the conversation grew long and the input read per response rose to {x}× the first part (peak {peak} tokens)", {...ses(LC.length), x: Math.round(Math.max(...LC.map(s => s.ctx[1] / s.ctx[0]))), peak: tok(Math.max(...LC.map(s => s.ctx[2])))}), tx("The longer a conversation, the more earlier context each response rereads, so similar prompts get heavier"), tx("Later input 4×+ the first part, peak at half the model's context window or 200K tokens, whichever is smaller, or more (100K+ tokens when the window is unknown), $0.5+"), LC.map(s => s.id));
   }
   const LT = lightOf(ws, we);
   if (u.cost >= 2 && LT.c >= Math.max(1, u.cost * 0.1))
