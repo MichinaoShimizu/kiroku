@@ -32,7 +32,7 @@ import (
 //
 //	<KIROCREW_HOME か ~/.kiro/crew>/session_map.json        {会話キー: {"sid": backend の会話 ID（kiro-cli の会話 ID、Codex ならスレッド ID）, "cwd": …, "provider"?, "discarded_sid"?} か "sid"}
 //	<…>/sessions/<キー>.jsonl                               1 行目 {"_type": "metadata", "title", "agent", "model", "memory_mode"?, …}
-//	                                                         2 行目から {"role": "user"|"assistant"|"error"|…, "content", "ts", "tools"?: [ツール名], "meta"?: {"human"?, "mid"?, "kind"?}}
+//	                                                         2 行目から {"role": "user"|"assistant"|"error"|…, "content", "ts", "tools"?: [ツール名], "meta"?: {"human"?, "mid"?, "kind"?, "reset_at"?}}
 //	<…>/subagents/<id>/state.json                          {"task", "agent", "parent_session", "session_id"?, "provider"?, …}
 //	<…>/usage/tokens/<YYYY-MM-DD>.jsonl                     {"_type": "tokens", "ts", "slot": 会話キー, "provider", "model", "input", "output",
 //	                                                         "cache_create", "cache_read", "cost", "credits", "duration_ms", "context_used",
@@ -1088,7 +1088,9 @@ type crewRow struct {
 	human bool   // meta.human が true（人が書いた行。Crew の history.HUMAN_TURN_META_KEY）
 	mid   string // meta.mid（Crew が行ごとにつける ID。dashboard/state.py の row_mid。なければ空）
 	kind  string // meta.kind（error の行の種類。crewLimitKind など。なければ空）
-	rawTS string // ts の値をそのまま（mid のない行を見分けるため。crewRowSet）
+	// resetAt は meta.reset_at（上限の行の、Crew がエラーの文から読んだ解除の時刻。UNIX 秒。なければ・読めなければ 0）
+	resetAt float64
+	rawTS   string // ts の値をそのまま（mid のない行を見分けるため。crewRowSet）
 	// hidden は、中身を出さない行（今の会話より前に同じ名前で退避された記録の行。crewEarlierRow）。数と時刻だけを使う
 	hidden bool
 }
@@ -1385,6 +1387,9 @@ func readCrewTranscript(path string, errs *fileErrs) (meta crewMeta, rows []crew
 		r.human, _ = m["human"].(bool) // Crew と同じく true だけ（"true" や 1 は数えない）
 		r.mid, _ = m["mid"].(string)   // Crew と同じく空でない文字列だけ（row_mid）
 		r.kind, _ = m["kind"].(string)
+		if at, ok := m["reset_at"].(string); ok { // Crew は UTC の ISO 8601 の文字列で書く。ほかの形（数など）は読まない
+			r.resetAt, _ = core.ParseTS(at)
+		}
 		for _, x := range core.List(e["tools"]) {
 			if n := core.Str(x); n != "" {
 				r.tools = append(r.tools, n)
@@ -1450,11 +1455,13 @@ func addCrewRows(s *core.Builder, rows []crewRow) {
 // ほかの種類（auth_required・model_unentitled・session_start_failed）は上限ではない。
 const crewLimitKind = "usage_limit"
 
-// crewLimit は、行が使用量の上限に当たった error の行なら、上限に当たった時刻として足す（Crew の行に解除の時刻はない）。
+// crewLimit は、行が使用量の上限に当たった error の行なら、上限に当たった時刻として足す。
+// 解除の時刻は meta.reset_at（chat_turn/recovery.py の _limit_reset_meta。Crew 0.14.0 から、エラーの文に解除の時刻があり
+// Crew が読めたときだけ書く。8 日より先は書かない）。履歴の値なので、当たった時刻より前や 1 年より先は LimitUntil が捨てる。
 // 中身を出さない行（hidden）も、時刻だけなので数える。
 func crewLimit(s *core.Builder, r crewRow) {
 	if r.role == "error" && r.kind == crewLimitKind {
-		s.Limit(r.t, "")
+		s.LimitUntil(r.t, r.resetAt)
 	}
 }
 

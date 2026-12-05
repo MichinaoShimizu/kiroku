@@ -68,6 +68,7 @@ func TestCodexFormat(t *testing.T) {
 		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"realtime_item","payload":{}}`,
 		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"event_msg","payload":{"type":"thread_goal_updated"}}`,
 		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"event_msg","payload":{"type":"sub_agent_activity"}}`,
+		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"g1","guardian":{"parent_turn_id":"t1","model":"codex-auto-review"},"token_usage":{"input_tokens":10}}}`,
 		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"response_item","payload":{"type":"agent_message","author":"a","recipient":"b","content":[]}}`,
 		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"response_item","payload":{"type":"additional_tools"}}`,
 		`{"timestamp":"2026-10-06T00:00:08.000Z","type":"response_item","payload":{"type":"configuration_update"}}`,
