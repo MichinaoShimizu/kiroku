@@ -493,7 +493,7 @@ button.more{display:block;text-align:left}
 .trow .n{text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .files{list-style:none;padding:0;margin:0;font:var(--fs-xs)/1.7 var(--mono);color:var(--ink-2)}
 .files li{display:flex;align-items:center;gap:6px}.files li>.ic{flex:none;color:var(--ink-3)}
-.files .fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left} /* 長いパスは頭を省いて、ファイル名を見せる */
+.files .fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* 長いパスは頭を省いて、ファイル名を見せる */
 .files .fp>span{direction:ltr;unicode-bidi:plaintext}
 .files .fp a:focus-visible,.drawer .gfiles span>a:focus-visible{outline-offset:-2px} /* 行は overflow:hidden なので、枠を内側に描いて切れないように */
 .drawer .gfiles span>.ic{color:var(--ink-3);margin-right:6px;vertical-align:-2px}
@@ -630,6 +630,78 @@ dialog.wkdlg{width:min(640px,calc(100vw - 32px));max-height:calc(100dvh - 48px);
 dialog.wkdlg h2{margin:4px 0 12px;font-size:var(--fs-xl)}
 dialog.wkdlg .eyebrow{display:flex;align-items:center;gap:6px}
 dialog.wkdlg .fl{margin:0 0 14px}
+/* 自分に関係するプルリクエストの表（kiroku serve --prs。js/prs.js）。期間によらない「いま」の一覧なので、期間の行・カレンダー・サマリーは出さない */
+#prsv{display:none}body[data-view="prs"]:not(.srch) #prsv:not([hidden]){display:block}
+body[data-view="prs"] #tl,body[data-view="prs"] #skipcal,body[data-view="prs"] #review,body[data-view="prs"] #legend,body[data-view="prs"] #fnote,body[data-view="prs"] #kpis{display:none}
+body[data-view="prs"] .wk .lbl,body[data-view="prs"] #prev,body[data-view="prs"] #next,body[data-view="prs"] #today,body[data-view="prs"] .control-group:has(#mode){display:none}
+body[data-view="prs"] .wk .nav,body[data-view="prs"] .wk .nav .view-controls{margin-left:0}
+#prtab[hidden]{display:none}
+.prpanel{margin-bottom:40px}
+.prhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.prhead h2{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--fs-xl)}.prhead h2 .ic{width:18px;height:18px;color:var(--acc)}
+.prwhen{margin:4px 0 0;font-size:var(--fs-xs);color:var(--ink-3);min-height:1.5em}
+.prstale{margin:4px 0 0;font-size:var(--fs-xs);color:var(--warn);font-weight:600}#prsre[aria-disabled="true"]{opacity:.5;cursor:default}
+.prsec h3{margin:22px 0 8px}
+.prscroll{overflow-x:auto}
+.prtable{width:100%;border-collapse:collapse;font-size:var(--fs-sm);border:1px solid var(--rule-2)}
+.prtable th,.prtable td{border:1px solid var(--rule-2);padding:10px 12px;vertical-align:top;text-align:left}
+.prtable th{font-weight:600;font-size:var(--fs-xs);color:var(--ink-2);background:var(--surface-2);padding:8px 12px;white-space:nowrap}
+.prtable td{line-height:1.55}
+.prtable tbody tr:hover td{background:color-mix(in srgb,var(--ink) 3%,transparent)}
+@media (min-width:1280px){ /* 3 つの表で欄の位置をそろえる。札の欄と右の 2 つは決まった幅、残りはタイトルに */
+  .prtable{table-layout:fixed}.prtable th:nth-child(1){width:160px}.prtable th:nth-child(3){width:190px}.prtable th:nth-child(4){width:240px}.prtable th:nth-child(5){width:104px}.prtable th:nth-child(6){width:220px}
+}
+@media (min-width:1500px){.prtable th:nth-child(1){width:200px}.prtable th:nth-child(3){width:250px}}
+.prrepo{font-family:var(--mono)}.prown,.prname{display:inline-block;max-width:100%;overflow-wrap:anywhere}.prown{color:var(--ink-2)}.prname{font-weight:600} /* org/ と repo の切れ目で先に折り返す */
+.prwhat{overflow-wrap:anywhere}.prno{font-family:var(--mono);font-weight:600;white-space:nowrap}
+.prby{display:block;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-3)}
+.prsl{display:flex;align-items:center;gap:6px;max-width:100%;padding:0;font-size:var(--fs-xs);line-height:1.6;color:var(--ink-2);text-align:left;text-decoration:underline;text-decoration-color:var(--rule-2);text-underline-offset:2px}.prsl:hover{color:var(--ink)}
+.prsl+.prsl{margin-top:6px}.prsl{align-items:flex-start}.prsl .agm{margin-top:2px}.prsl span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.prmore{display:block;margin-top:6px;font-size:var(--fs-xs);color:var(--ink-3)}
+.prst .prtag{display:inline-block;margin:0 4px 4px 0}
+.prtag{font-size:var(--fs-xs);line-height:20px;padding:0 8px;border-radius:6px;border:1px solid var(--rule-2);color:var(--ink-2);white-space:nowrap}
+.prtag.warn{border-color:var(--warn);color:var(--warn);font-weight:600}.prtag.good{border-color:var(--acc);color:var(--acc-ink)}
+.prnone{color:var(--ink-3)}
+.prup{color:var(--ink-2);font-variant-numeric:tabular-nums}.prup span{white-space:nowrap}
+.pract .prcp{display:flex;width:100%;height:auto;min-height:30px;padding:5px 10px;white-space:normal;text-align:left;line-height:1.35}.pract .prcp+.prcp{margin-top:6px}.pract .prcp .ic{flex:none}
+/* 状況：マージまでの 4 段を線でつないだ点と、その下の段の名前。済み＝塗り、いま止まっている段＝大きな点、まだ＝小さな白抜き。
+   色は、直すもの＝警告、マージ可＝アクセント（色だけに頼らないよう、止まっている段の名前と状態は図の下に字で書く） */
+.prflow{display:flex;flex-direction:column;gap:6px}
+.prsteps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));max-width:236px}
+.prstep{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}
+.prstep i{position:relative;z-index:1;width:9px;height:9px;margin:2px 0;border-radius:50%;box-sizing:border-box;border:1.5px solid var(--ink-3);background:var(--surface)}
+.prstep:not(:first-child)::before{content:"";position:absolute;top:6px;right:50%;width:100%;height:1.5px;background:var(--rule-2)}
+.prstep.done:not(:first-child)::before,.prstep.cur:not(:first-child)::before{background:color-mix(in srgb,var(--acc) 60%,transparent)}
+.prstep.done i{border-color:transparent;background:color-mix(in srgb,var(--acc) 70%,transparent)}
+.prstep.cur i{width:13px;height:13px;margin:0;border:2.5px solid var(--ink)}
+.prstep.cur.fix i{border-color:var(--warn);background:var(--warn)}.prstep.cur.ready i{border-color:var(--acc);background:var(--acc)}
+.prstep.todo.fix i{border-color:var(--warn)}
+.prstep span{font-size:var(--fs-xs);line-height:1.2;color:var(--ink-3);white-space:nowrap;letter-spacing:-.02em}
+.prstep.cur span{color:var(--ink);font-weight:600}.prstep.cur.fix span{color:var(--warn)}.prstep.cur.ready span{color:var(--acc-ink)}
+.prstop{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;line-height:1.4}.prstop b{font-weight:600}.prstop span{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.prstop.fix b{color:var(--warn)}.prstop.ready b{color:var(--acc-ink)}
+/* 自分の PR の種類ごとの数（押すと絞り込む） */
+.prsum{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}.prsuml{font-size:var(--fs-xs);color:var(--ink-3)}
+.prk{display:inline-flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--rule-2);border-radius:8px;font-size:var(--fs-sm);color:var(--ink-2);background:transparent}
+.prk b{font-size:var(--fs-lg);font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.prk.fix b{color:var(--warn)}.prk.ready b{color:var(--acc-ink)}
+.prk:hover:not(:disabled){border-color:var(--ink-3);color:var(--ink)}.prk:disabled{opacity:.45;cursor:default}
+.prk[aria-pressed="true"]{border-color:var(--ink);color:var(--ink);background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.prk.fix[aria-pressed="true"]{border-color:var(--warn)}.prk.ready[aria-pressed="true"]{border-color:var(--acc)}
+.prfil{margin:0 0 10px;font-size:var(--fs-xs);color:var(--ink-2)}.prall{padding:0;font-size:inherit;color:var(--acc-ink);text-decoration:underline;text-underline-offset:2px}
+.prtable tr[hidden]{display:none}
+@media (max-width:1279px){ /* 表の欄が収まらない幅では、1 行を 1 枚のカードに。リポジトリとタイトルとセッションは上に、状況と更新は名前つきで横に並べる */
+  .prtable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .prtable{border:0}.prtable,.prtable tbody{display:block}
+  .prtable tr{display:grid;grid-template-columns:repeat(2,minmax(0,240px));justify-content:start;gap:8px 20px;border:1px solid var(--rule-2);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+  .prtable td{display:block;border:0;padding:0}.prtable tbody tr:hover td{background:none}
+  .prtable td.prrepo,.prtable td.prwhat,.prtable td.prses,.prtable td.pract{grid-column:1/-1}
+  .prtable td.prses::before,.prtable td.prst::before,.prtable td.prup::before,.prtable td.pract::before{content:attr(data-l);display:block;margin-bottom:2px;font-size:var(--fs-2xs);color:var(--ink-3)}
+  .prst .prtag{margin-bottom:0}
+  .prtable td.pract{padding-top:10px;border-top:1px solid var(--rule-2)}
+}
+@media (max-width:480px){.prtable tr{grid-template-columns:repeat(2,minmax(0,1fr))}.prtable td.prst{grid-column:1/-1}} /* 段の名前が重ならないよう、状況は 1 行ぶん */
+.prst .prtag:last-of-type{margin-right:0}
 /* 数字の内訳（metric.js） */
 dialog.mdlg h2{margin-bottom:2px}
 .mbig{font:700 var(--fs-3xl)/1.2 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-bottom:4px}
@@ -1318,3 +1390,28 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 .tlg .lg.bnow.sg::before{background:linear-gradient(90deg,var(--ink-2) 0 50%,color-mix(in oklab,var(--ink-2) 45%,var(--surface)) 50%)} /* 積み上げの棒：色はエージェント（グラフの下の凡例）。ここは濃い＝表示中・淡い＝過去だけを、エージェントの色に似ない灰色で */
 /* 履歴から来る名前（プロジェクト・題）の右から左の制御文字（U+202E など）が、まわりの文字（数字や時刻）の並びまで変えないよう、名前ごとに閉じる */
 .chip .cn, .run > *, .rlab, .srow b, .srow span{unicode-bidi:isolate}
+/* コードの変更（/edits）: AI の側に置く。差分は横に流さず、長い行は折り返す */
+.tl li.code{align-items:flex-start}
+.tl li.code .cbody{min-width:0;flex:1;font-family:var(--sans,inherit);background:var(--surface-2);border-radius:14px;padding:8px 12px}
+.tl li.code .chd{display:flex;align-items:baseline;gap:8px;color:var(--ink-2);font-size:var(--fs-xs);margin-bottom:4px}
+.tl li.code .chd .cn{margin-left:auto}
+.tl li.code details.cmany>summary.chd{cursor:pointer;margin:0;padding:2px 0}
+.tl li.code details.cmany[open]>summary.chd{margin-bottom:4px}
+.tl li.code .cnum{flex:none;font-size:var(--fs-xs);color:var(--ink-2)}
+.tl li.code .cstep{display:flex;align-items:baseline;gap:8px;font-size:var(--fs-xs);color:var(--ink-2);margin-top:6px}
+.tl li.code .cstep .cn{margin-left:0}
+.tl li.code .cstep.cfail time{text-decoration:line-through}
+.tl li.code details+details{border-top:1px solid var(--line)}
+.tl li.code summary{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:4px 0;min-width:0}
+.tl li.code summary time{flex:none;font-size:var(--fs-xs);color:var(--ink-2)}
+.tl li.code .cfile{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl li.code .cn{flex:none;margin-left:auto;font-size:var(--fs-xs)}
+.tl li.code .ca{color:#7ee2a8;font-weight:600}.tl li.code .cr{color:#ff9e9e;font-weight:600}
+.tl li.code .cfail .cfile{text-decoration:line-through}
+.tl li.code pre.diff{margin:4px 0 8px;padding:8px 0;max-height:420px;overflow:auto;background:var(--bg);border-radius:8px;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl li.code pre.diff>span{display:block;padding:0 10px}
+.tl li.code .da{background:rgba(46,160,67,.18);color:#c8f5d5}.tl li.code .dr{background:rgba(248,81,73,.18);color:#ffd2cf}
+.tl li.code .dc{color:var(--ink-2)}.tl li.code .dh{color:var(--acc-ink);opacity:.8}
+.tl li.code summary{list-style:none}.tl li.code summary::-webkit-details-marker{display:none}
+.tl li.code summary::before{content:"";flex:none;width:6px;height:6px;margin:0 2px 2px 0;border:solid var(--ink-2);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s var(--ease)} /* 開け閉めできる印（flex にすると既定の三角が消えるので） */
+.tl li.code details[open]>summary::before{transform:rotate(45deg)}
