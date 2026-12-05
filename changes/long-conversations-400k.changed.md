@@ -1,0 +1,3 @@
+- "Long conversations" counts a peak from half the model's context window or 200K tokens, whichever is smaller (it was half the window)
+  - Since Claude Code 2.1.334, models with a 1M window may compact near 400K by default, so their conversations never reached the old bar of 500K and were no longer flagged
+  - The day report's signal for long conversations uses the same bar
