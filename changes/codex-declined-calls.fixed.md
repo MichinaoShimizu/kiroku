@@ -1,2 +1,2 @@
-- Codex: tool calls you declined or stopped, or that automatic approval review denied, no longer count as pull requests created, merged or reviewed, or AI `git commit` / `git push` runs, and a declined `apply_patch` is marked as failed in the session's code changes
+- Codex: tool calls you declined or stopped, or that automatic approval review or a hook denied, no longer count as pull requests created, merged or reviewed, or AI `git commit` / `git push` runs, and a declined `apply_patch` is marked as failed in the session's code changes
 - Codex: `raw_response_completed` events (automatic approval review usage) are no longer reported as an unknown kind in the format check; their tokens are not counted, since `codex-auto-review` has no published price

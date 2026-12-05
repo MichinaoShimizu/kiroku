@@ -239,6 +239,7 @@ func TestCodexDeclined(t *testing.T) {
 		"exec command rejected by user":               true,
 		"patch rejected by user":                      true,
 		"rejected by user":                            true,
+		"rejected by configuration":                   true,
 		"automatic approval review denied the action": true,
 		"aborted by user after 0.5s":                  true,
 		"Wall time: 2.0 seconds\naborted by user":     true,
