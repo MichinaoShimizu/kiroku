@@ -1571,6 +1571,44 @@ func TestKiroCrewUsageLimitRows(t *testing.T) {
 	}
 }
 
+// 上限の行の文に解除の時刻があれば、Crew のダッシュボードは meta.reset_at に UTC の ISO 8601 の文字列で書く
+// （chat_turn/recovery.py の _limit_reset_meta。Python の isoformat なのでマイクロ秒と +00:00 がつくことがある。Crew 0.14.0 から）。
+// これを解除の時刻として読む。ないもの、読めないもの、文字列でないもの、当たった時刻より前のものは解除の時刻なし。
+func TestKiroCrewUsageLimitResetAt(t *testing.T) {
+	kiro, crew := t.TempDir(), t.TempDir()
+	errRow := func(ts, meta string) string {
+		return fmt.Sprintf(`{"role": "error", "content": "limit", "ts": %q, "meta": {"kind": "usage_limit"%s}}`, ts, meta)
+	}
+	writeFiles(t, kiro, map[string]string{"sessions/cli/.keep": ""})
+	writeFiles(t, crew, map[string]string{
+		"sessions/dashboard_chat-1-100.jsonl": `{"_type": "metadata", "title": "t1"}` + "\n" +
+			`{"role": "user", "content": "調べて", "ts": "2026-09-29T10:00:00+00:00", "meta": {"human": true}}` + "\n" +
+			errRow("2026-09-29T10:01:00+00:00", `, "reset_at": "2026-10-01T00:00:00.250000+00:00"`) + "\n" +
+			errRow("2026-09-29T10:10:00+00:00", "") + "\n" +
+			errRow("2026-09-29T10:20:00+00:00", `, "reset_at": "soon"`) + "\n" +
+			errRow("2026-09-29T10:30:00+00:00", `, "reset_at": "2026-09-29T09:00:00+00:00"`) + "\n" + // 当たった時刻より前
+			errRow("2026-09-29T10:40:00+00:00", `, "reset_at": 1790000000`) + "\n" + // 文字列でない
+			errRow("2026-09-29T10:50:00+00:00", `, "reset_at": "2027-12-01T00:00:00+00:00"`) + "\n", // 1 年より先
+	})
+	bs := load(t, &KiroCLI{Home: kiro, CrewHome: crew})
+	b := find(bs, "crew:dashboard_chat-1-100")
+	if b == nil {
+		t.Fatal("会話がない")
+	}
+	want := float64(time.Date(2026, 10, 1, 0, 0, 0, 250000000, time.UTC).UnixNano()) / 1e9
+	if len(b.Limits) != 6 || len(b.LimitResetAt) != 6 {
+		t.Fatalf("limits = %v resets = %v, want 6", b.Limits, b.LimitResetAt)
+	}
+	if math.Abs(b.LimitResetAt[0]-want) > 1e-3 {
+		t.Errorf("reset_at = %v, want %v", b.LimitResetAt[0], want)
+	}
+	for i, at := range b.LimitResetAt[1:] {
+		if at != 0 {
+			t.Errorf("limit %d: reset = %v, want none", i+1, at)
+		}
+	}
+}
+
 // Crew の Codex の backend の会話は、ACP の会話 ID が Codex のスレッド ID（acp/harness/codex.py）で、Codex 自身の記録（CODEX_HOME）にも残る。
 // Crew の記録から作る Crew のセッションは、同じスレッドの Codex のセッションに譲る（Yield と Claim が同じ鍵）。
 // ほかの backend や前の会話（discarded_sid）は譲らない。会話の記録だけの会話も譲る。
