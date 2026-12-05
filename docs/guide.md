@@ -445,6 +445,7 @@ Session details show these for that session under **Output**: **Git** (commits m
 - On the Anthropic API, Fable 5.2, Mythos 5.2, Fable 5.1, Fable 5, Sonnet 5 and later, Opus 4.7 and later and Haiku 5.5 have 1M tokens
 - Opus 4.6 and Sonnet 4.6 have 200K unless you picked their `[1m]` variant, which the history doesn't show, so kiroku assumes 200K and switches to 1M for a model once a response read more than 200K
 - With `CLAUDE_CODE_DISABLE_1M_CONTEXT`, or on Amazon Bedrock, Google Cloud and Microsoft Foundry with Claude Code before v2.1.287, the window may be 200K where kiroku assumes 1M, so the value reads low there
+- Since Claude Code 2.1.334, auto-compact may run near 400K tokens by default on models with a 1M window, so Peak context usage may top out near 37% there and won't match the share Claude Code itself shows, which counts against the auto-compact window
 
 Codex records its own window.
 
