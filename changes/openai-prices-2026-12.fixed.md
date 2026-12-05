@@ -1,0 +1,1 @@
+- `gpt-6-cyber` long-context cache writes are priced at the published $50 per million tokens instead of the input price ($40), which was used while no price was published; estimates for such writes were too low
