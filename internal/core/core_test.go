@@ -320,6 +320,7 @@ func TestIsLimitError(t *testing.T) {
 		"API Error: status 429",
 		// Console の前払いクレジットが尽きた（Usage limits の "Credit balance is too low"）
 		"Credit balance is too low",
+		"Credit balance too low · Add funds: https://platform.claude.com/settings/billing",
 		// 使用量クレジットが応答の途中で尽きた（Claude Code 2.1.328 から。それまでは rate limit と書いていた）
 		"Usage credits ran out before the response was finished.",
 		`API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}`,
@@ -346,6 +347,8 @@ func TestIsLimitError(t *testing.T) {
 		"Your usage limit has reset",
 		// 使用量のクレジットを使うという知らせで、上限ではない
 		"Fable 5.1 now uses usage credits",
+		// クレジットの残高の話だが、尽きたという知らせではない
+		"Credit balance is low · consider enabling auto-reload",
 	}
 	for _, s := range no {
 		if IsLimitError(s) {

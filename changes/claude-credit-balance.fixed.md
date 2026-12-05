@@ -1,0 +1,1 @@
+- Claude Code: the "Credit balance too low · Add funds: …" error is counted as a usage limit hit, like "Credit balance is too low"

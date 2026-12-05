@@ -175,7 +175,7 @@ type Builder struct {
 	InterruptTS                    []float64 // 中断した時刻
 	Limits                         []float64 // 利用上限（使用量の上限・レート制限）に当たった時刻
 	LimitResets                    []string  // Limits と同じ並びで、エラー文にあった解除の時刻の文（"3:45pm" など。なければ空）
-	LimitResetAt                   []float64 // Limits と同じ並びで、履歴に UNIX 秒で残っていた解除の時刻（Codex の rate_limits の resets_at。なければ 0）
+	LimitResetAt                   []float64 // Limits と同じ並びで、履歴に UNIX 秒で残っていた解除の時刻（Codex の rate_limits の resets_at、Kiro Crew の meta.reset_at。なければ 0）
 	Compactions                    []float64 // 会話を要約して文脈を空けた（コンパクション）時刻
 	CompactKinds                   []string  // Compactions と同じ並びで、自動か手動か（"auto"・"manual"。わからなければ空）
 	CtxWindow                      float64   // 文脈がいちばん大きかった応答のモデルのコンテキストウィンドウ（わからなければ 0。PeakContextWindow）
