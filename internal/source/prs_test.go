@@ -195,6 +195,65 @@ func TestCodexPullRequestFalsePositives(t *testing.T) {
 	}
 }
 
+// Codex は、人や自動の承認のレビューが断った・人が止めた呼び出しの結果に、終了コードのない決まった文を書く
+// （events.rs・approvals.rs・context.rs）。これは実行していないので、PR の操作・git commit・git push に数えない。
+// 理由を自由に書いた断り（決まった文でないもの）や、文の途中に出てくるものは見分けない。
+func TestCodexDeclinedCalls(t *testing.T) {
+	home := t.TempDir()
+	n := 0
+	at := func() string { n++; return fmt.Sprintf("2026-10-06T00:%02d:%02d.000Z", n/60, n%60) }
+	call := func(id, name, args string) string {
+		return `{"timestamp":"` + at() + `","type":"response_item","payload":{"type":"function_call","name":"` + name + `","call_id":"` + id + `","arguments":` + args + `}}`
+	}
+	out := func(id, output string) string {
+		return `{"timestamp":"` + at() + `","type":"response_item","payload":{"type":"function_call_output","call_id":"` + id + `","output":` + output + `}}`
+	}
+	writeCodex(t, home, "thr-dec",
+		`{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"thr-dec","timestamp":"2026-10-06T00:00:00.000Z","cwd":"/Users/me/project"}}`,
+		// 数えないもの
+		call("a", "exec_command", `"{\"cmd\":\"gh pr merge 12 --squash\"}"`), out("a", `"exec command rejected by user"`),
+		call("b", "exec_command", `"{\"cmd\":\"git commit -m wip\"}"`), out("b", `"  rejected by user\n"`),
+		call("c", "shell", `"{\"command\":[\"git\",\"push\"]}"`), out("c", `"automatic approval review denied the action"`),
+		call("d", "exec_command", `"{\"cmd\":\"gh pr create --fill\"}"`), out("d", `[{"type":"input_text","text":"aborted by user after 3.2s"}]`),
+		call("e", "exec_command", `"{\"cmd\":\"git commit -am x\"}"`), out("e", `[{"type":"input_text","text":"Wall time: 12.0 seconds\naborted by user"}]`),
+		call("f", "shell", `"{\"command\":[\"gh\",\"pr\",\"merge\",\"14\"]}"`), out("f", `"patch rejected by user"`),
+		// 数えるもの: 成功した gh pr merge・git commit。決まった文が先頭でないものは成功のまま
+		call("g", "exec_command", `"{\"cmd\":\"gh pr merge 13 --squash\"}"`), out("g", `"Exit code: 0\nWall time: 1.0 seconds\nOutput:\nMerged"`),
+		call("h", "exec_command", `"{\"cmd\":\"git commit -m \\\"fix: handle rejected by user\\\"\"}"`), out("h", `"Exit code: 0\nOutput:\n[main abc123] fix: handle rejected by user\n"`),
+	)
+	b := find(load(t, &Codex{Home: home}), "thr-dec")
+	if b == nil {
+		t.Fatal("thr-dec がない")
+	}
+	var tot core.OutputTotal
+	for _, o := range b.Outputs {
+		tot.Add(o)
+	}
+	if tot.Merges != 1 || tot.PRs != 0 || tot.RanCommits != 1 || tot.RanPushes != 0 {
+		t.Errorf("合計 = %+v, want マージ 1・PR 0・commit 1・push 0（断った・止めた呼び出しは数えない）", tot)
+	}
+}
+
+func TestCodexDeclined(t *testing.T) {
+	for text, want := range map[string]bool{
+		"exec command rejected by user":               true,
+		"patch rejected by user":                      true,
+		"rejected by user":                            true,
+		"automatic approval review denied the action": true,
+		"aborted by user after 0.5s":                  true,
+		"Wall time: 2.0 seconds\naborted by user":     true,
+		"Exit code: 0\nOutput:\nrejected by user":     false,
+		"my own reason for declining":                 false,
+		"aborted by user":                             false,
+		"rejected by username lookup":                 false,
+		"":                                            false,
+	} {
+		if got := codexDeclined(text); got != want {
+			t.Errorf("codexDeclined(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
 // Kiro IDE / CLI (V3): success が文の "false" や、content の終了コードが 0 でないものは失敗。マージとアプルーブも数える。
 func TestKiroIDEPullRequestActions(t *testing.T) {
 	home := t.TempDir()

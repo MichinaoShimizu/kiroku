@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -690,7 +691,13 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 				if cutEvents < 0 {
 					cutEvents, cutMeas = len(fromCounts), len(countMeas)
 				}
-				fromRecords = append(fromRecords, codexEvent(t, cf.model, cf.tier, codexTokens(p["usage"]), true))
+				// 新しい版は応答ごとに選んだモデル（model）を書く。ターンの途中でモデルが変わっても、その応答のモデルの料金にする。
+				// ない（古い版）なら turn_context のモデル
+				model := cf.model
+				if m := core.Str(p["model"]); m != "" {
+					model = m
+				}
+				fromRecords = append(fromRecords, codexEvent(t, model, cf.tier, codexTokens(p["usage"]), true))
 				recordMeas = append(recordMeas, codexMeasures(t, core.Map(p["usage"]), 0)...)
 			case "response_item":
 				switch core.Str(p["type"]) {
@@ -1059,6 +1066,8 @@ var (
 		"collab_agent_spawn_begin": true, "collab_agent_spawn_end": true, "collab_agent_interaction_begin": true, "collab_agent_interaction_end": true,
 		"collab_waiting_begin": true, "collab_waiting_end": true, "collab_close_begin": true, "collab_close_end": true,
 		"thread_goal_updated": true, "sub_agent_activity": true,
+		// 自動の承認のレビュー（guardian）の応答の使用量。モデル（codex-auto-review）の料金が公開されていないので数えない
+		"raw_response_completed": true,
 	}
 	// codexItems の 1 段めは読むもの、残りはわざと読まないもの
 	codexItems = map[string]bool{
@@ -1453,5 +1462,20 @@ func codexCallOutput(output any) (string, bool) {
 			return text, false
 		}
 	}
-	return text, !core.ResultFailed(text)
+	return text, !core.ResultFailed(text) && !codexDeclined(text)
+}
+
+// codexDeclinedRe は、Codex が実行しなかった（断られた・止められた）ツールの呼び出しの結果に書く決まった文
+// （codex-rs の core/src/tools の events.rs・approvals.rs・context.rs）。終了コードがないので ResultFailed では見分けられない。
+//   - 人が断った: 「exec command rejected by user」「patch rejected by user」「rejected by user」
+//   - 自動の承認のレビューが断った: 「automatic approval review denied the action」
+//   - 人が止めた: 「aborted by user after 1.2s」、exec_command は「Wall time: 1.2 seconds\naborted by user」
+//
+// 断った理由を人が書いたもの（自由な文）は見分けられないので数える。決まった文だけを、結果の文の先頭で見る。
+var codexDeclinedRe = regexp.MustCompile(`^(?:(?:(?:exec command |patch )?rejected by user|automatic approval review denied the action)\b|aborted by user after \d+\.\ds\b|Wall time: \d+\.\d seconds\naborted by user$)`)
+
+// codexDeclined は、ツールの結果の文が、Codex が呼び出しを実行しなかったことを示すか。
+// Codex だけで見る（ほかのエージェントでは、ツールの出力がたまたまこの文で始まることがあり得るので core.ResultFailed には入れない）。
+func codexDeclined(text string) bool {
+	return codexDeclinedRe.MatchString(strings.TrimSpace(text))
 }

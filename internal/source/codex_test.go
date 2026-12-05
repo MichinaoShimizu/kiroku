@@ -1341,3 +1341,48 @@ func TestCodexSubagentActivityBounds(t *testing.T) {
 		t.Errorf("End = %v, want %v（連なりのいちばん下の時刻）", s.End, *want)
 	}
 }
+
+// 新しい版の token_usage_record は応答ごとに選んだモデル（model）を書く。ターンの途中でモデルが変わったら、
+// turn_context のモデルではなく、その応答のモデルの料金にする。model のない行（古い版）は turn_context のモデル。
+func TestCodexRecordModel(t *testing.T) {
+	home := t.TempDir()
+	rec := func(ts, rid, model string) string {
+		m := ""
+		if model != "" {
+			m = `"model":"` + model + `",`
+		}
+		return `{"timestamp":"` + ts + `","type":"token_usage_record","payload":{"thread_id":"thr-rm","response_id":"` + rid + `",` + m +
+			`"usage":{"input_tokens":100000,"output_tokens":1000,"total_tokens":101000}}}`
+	}
+	writeCodex(t, home, "thr-rm",
+		`{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"thr-rm","timestamp":"2026-10-06T00:00:00.000Z","cwd":"/Users/me/web"}}`,
+		`{"timestamp":"2026-10-06T00:00:01.000Z","type":"turn_context","payload":{"model":"gpt-6-sol"}}`,
+		`{"timestamp":"2026-10-06T00:00:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"直して"}}`,
+		rec("2026-10-06T00:00:20.000Z", "r1", "gpt-5.5"),
+		rec("2026-10-06T00:00:30.000Z", "r2", "gpt-5.5"),
+		rec("2026-10-06T00:00:40.000Z", "r3", ""),
+		// 自動の承認のレビュー（guardian）の使用量は数えない（codex-auto-review の料金は公開されていない）
+		`{"timestamp":"2026-10-06T00:00:45.000Z","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"g1","guardian":{"parent_turn_id":"t1","model":"codex-auto-review"},"token_usage":{"input_tokens":50000,"output_tokens":500,"total_tokens":50500}}}`,
+	)
+	b := find(load(t, &Codex{Home: home}), "thr-rm")
+	if b == nil {
+		t.Fatal("thr-rm がない")
+	}
+	tokens, cost := map[string]float64{}, map[string]float64{}
+	for _, e := range b.Usage.Events() {
+		tokens[e.Model] += e.U.In
+		if e.Cost != nil {
+			cost[e.Model] += *e.Cost
+		}
+	}
+	// gpt-5.5: 2 回 × (0.1M*5 + 0.001M*30)。gpt-6-sol: 0.1M*2 + 0.001M*10
+	if tokens["gpt-5.5"] != 200000 || tokens["gpt-6-sol"] != 100000 {
+		t.Errorf("モデルごとの入力 = %v, want gpt-5.5 200000・gpt-6-sol 100000", tokens)
+	}
+	if core.Round(cost["gpt-5.5"], 4) != 1.06 || core.Round(cost["gpt-6-sol"], 4) != 0.21 {
+		t.Errorf("モデルごとのコスト = %v, want gpt-5.5 1.06・gpt-6-sol 0.21", cost)
+	}
+	if s := b.Finish(15); s.Usage.Cost != core.Round(1.06+0.21, 4) {
+		t.Errorf("cost = %v, want %v", s.Usage.Cost, core.Round(1.06+0.21, 4))
+	}
+}
