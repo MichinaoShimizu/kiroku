@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -35,7 +37,9 @@ type live struct {
 	mu    sync.RWMutex
 	snap  snapshot
 	html  []byte
-	json  []byte
+	json  []byte                    // /data.json（依頼文と応答の文は入れない。画面を早く出すため）
+	texts []byte                    // /texts.json（依頼文と応答の文。画面は data.json で描いてから読む）
+	byID  map[string][]sessionTexts // /texts.json?id=…（自動更新で変わった会話の文だけを読む）
 	load  func() snapshot
 	paths []string // 履歴の場所
 	roots []string // /history で見せてよいファイルの場所（履歴の場所と kiroku archive のコピーの場所）
@@ -63,7 +67,14 @@ func (l *live) refresh() error {
 		}
 		snap.meta["prs"] = true
 	}
-	parts, err := web.Marshal(snap.data, snap.weeks, snap.months, snap.meta, snap.gen) // /data.json
+	// /data.json は依頼文と応答の文を抜いたもの（1 年分の履歴で 19 MB のうち 7 割が文）。文は /texts.json で別に配り、
+	// 画面は数字と時刻で先に描いてから読む
+	lean, texts := splitTexts(snap.data)
+	tjs, err := json.Marshal(texts)
+	if err != nil {
+		return err
+	}
+	parts, err := web.Marshal(lean, snap.weeks, snap.months, snap.meta, snap.gen) // /data.json
 	if err != nil {
 		return err
 	}
@@ -79,17 +90,24 @@ func (l *live) refresh() error {
 	}
 	js := parts.JSON()
 	l.mu.Lock()
-	l.snap, l.html, l.json, l.stale = snap, []byte(html), js, false
+	byID := make(map[string][]sessionTexts, len(texts.Sessions))
+	for _, st := range texts.Sessions {
+		byID[st.id] = append(byID[st.id], st)
+	}
+	l.snap, l.html, l.json, l.texts, l.byID, l.stale = snap, []byte(html), js, tjs, byID, false
 	l.mu.Unlock()
 	return nil
 }
 
 // shellMeta は、画面の骨組み（鍵なしで返す /）の META。履歴から作ったものは入れず、shell（data.json を読むこと）と、
-// 履歴ではない設定（デモの時計）だけにする。
+// 履歴ではない設定（デモの時計と --prs）だけにする。
 func shellMeta(meta map[string]any) map[string]any {
 	out := map[string]any{"shell": true}
 	if v, ok := meta["demo"]; ok {
 		out["demo"] = v
+	}
+	if v, ok := meta["prs"]; ok { // --prs（設定）。画面は data.json を待たずにプルリクエストの一覧を読み始める
+		out["prs"] = v
 	}
 	return out
 }
@@ -263,6 +281,38 @@ func (l *live) handler() http.Handler {
 		defer l.mu.RUnlock()
 		send(w, "application/json", l.json)
 	})
+	// /texts.json は依頼文と応答の文（splitTexts）。/data.json と同じく鍵が要る。
+	// ?id=<セッション ID> を（textsMaxIDs 個まで）付けると、その会話の文だけ（自動更新で変わった会話）
+	mux.HandleFunc("/texts.json", func(w http.ResponseWriter, r *http.Request) {
+		if !l.loaded(w) {
+			return
+		}
+		ids := r.URL.Query()["id"]
+		l.mu.RLock()
+		defer l.mu.RUnlock()
+		if len(ids) == 0 {
+			send(w, "application/json", l.texts)
+			return
+		}
+		if len(ids) > textsMaxIDs {
+			http.Error(w, "too many ids", http.StatusBadRequest)
+			return
+		}
+		out := textsJSON{Sessions: []sessionTexts{}}
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				out.Sessions = append(out.Sessions, l.byID[id]...)
+			}
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			http.Error(w, "could not encode", http.StatusInternalServerError)
+			return
+		}
+		send(w, "application/json", b)
+	})
 	// /history?id=<セッション ID> は、そのセッションの履歴ファイルをそのまま見せる（テキストの履歴だけ）。
 	// 読めるのは読み込んだセッションの履歴ファイルだけで、任意のパスは受け付けない。
 	mux.HandleFunc("/history", func(w http.ResponseWriter, r *http.Request) {
@@ -311,6 +361,56 @@ func (l *live) handler() http.Handler {
 			l.logf("could not send history file %s: %v\n", termMsg(path), err)
 			panic(http.ErrAbortHandler)
 		}
+	})
+	// /edits?id=<セッション ID> は、そのセッションで AI が編集のツールで変えたコードの差分（プロンプトの流れの「コードの変更」）。
+	// /history と同じく、読み込んだセッションの履歴ファイルだけを読み、押したときだけ読んで覚えておかない。
+	mux.HandleFunc("/edits", func(w http.ResponseWriter, r *http.Request) {
+		if !l.loaded(w) {
+			return
+		}
+		id := r.URL.Query().Get("id")
+		l.mu.RLock()
+		path := ""
+		for _, d := range l.snap.data {
+			if d.ID == id {
+				path = d.File
+				break
+			}
+		}
+		l.mu.RUnlock()
+		if path == "" || !source.CodeEditFile(path) && !source.SQLiteHistory(path) {
+			http.NotFound(w, r)
+			return
+		}
+		real, ok := l.allowed(path)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var edits []core.CodeEdit
+		var cut bool
+		var err error
+		if source.SQLiteHistory(path) { // Kiro CLI（SQLite）は全会話が 1 つのデータベースなので、この会話だけを読む
+			edits, cut, err = source.CodeEditsSQLite(real, id)
+		} else {
+			edits, cut, err = source.CodeEdits(real)
+		}
+		if err != nil && len(edits) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		if edits == nil {
+			edits = []core.CodeEdit{}
+		}
+		b, err := json.Marshal(struct {
+			Edits []core.CodeEdit `json:"edits"`
+			Cut   bool            `json:"cut,omitempty"`
+		}{edits, cut})
+		if err != nil {
+			http.Error(w, "could not encode", http.StatusInternalServerError)
+			return
+		}
+		send(w, "application/json", b)
 	})
 	// /prompt?id=<セッション ID>&i=<何件目> と /reply?… は、HTML には先頭だけを入れた依頼文・応答の全文を返す
 	// （依頼の流れの「全文を読み込む」）。
@@ -681,7 +781,7 @@ func serveLiveWith(addr string, allow []string, every time.Duration, picked []so
 	startLive(l, every)
 	fmt.Fprintln(l.print, st.dim("only browsers with its key can open it (to protect it from other users of this computer); run \"kiroku serve\" again to open it in another browser"))
 	if prs {
-		fmt.Fprintln(l.print, st.dim("--prs: the view has a Pull requests page; kiroku asks GitHub through gh only when you open or refresh it, and sends nothing from your history"))
+		fmt.Fprintln(l.print, st.dim("--prs: the view has a Pull requests page; kiroku asks GitHub through gh when you open the view in a browser and when you open or refresh that page, and sends nothing from your history"))
 	}
 	if open {
 		if err := openWithKey(url); err != nil {
@@ -693,4 +793,54 @@ func serveLiveWith(addr string, allow []string, every time.Duration, picked []so
 		return nil
 	}
 	return err
+}
+
+// textsMaxIDs は /texts.json?id= で一度に頼める会話の数（それより多く変わったら、画面は全部を読む）。
+const textsMaxIDs = 50
+
+// sessionTexts は /texts.json の 1 つのセッション: ID と、依頼ごとの [依頼文, 応答の文（なければ null）]。
+// 並びは /data.json の sessions と同じ（画面は ID と依頼の数を確かめてから入れる。ID が同じ会話が 2 つあれば、依頼の数で見分ける）。
+type sessionTexts struct {
+	id    string
+	pairs [][2]*string
+}
+
+func (t sessionTexts) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]any{t.id, t.pairs})
+}
+
+// textsJSON は /texts.json の中身。
+type textsJSON struct {
+	Sessions []sessionTexts `json:"sessions"`
+}
+
+// splitTexts は、依頼文と応答の文を抜いたセッション（/data.json 用。もとのセッションは変えず、浅く写したもの）と、
+// 抜いた文（/texts.json 用）に分ける。抜いたセッションには文の印（TextHash）を付ける（時刻を変えずに伸びた応答も見分けられるように）。切った長さ（Len）は data.json に残すので、長すぎる依頼の数え方は変わらない。
+func splitTexts(data []*core.Session) ([]*core.Session, textsJSON) {
+	lean := make([]*core.Session, len(data))
+	out := textsJSON{Sessions: make([]sessionTexts, len(data))}
+	for i, s := range data {
+		c := *s
+		h := fnv.New64a()
+		c.Prompts = make([]core.Prompt, len(s.Prompts))
+		pairs := make([][2]*string, len(s.Prompts))
+		for k, p := range s.Prompts {
+			text := p.Text
+			pairs[k][0] = &text
+			fmt.Fprintf(h, "%d:%s\x00", len(text), text)
+			p.Text = ""
+			if p.Reply != nil {
+				r := *p.Reply
+				rt := r.Text
+				pairs[k][1] = &rt
+				fmt.Fprintf(h, "r%d:%s\x00", len(rt), rt)
+				r.Text = ""
+				p.Reply = &r
+			}
+			c.Prompts[k] = p
+		}
+		c.TextHash = fmt.Sprintf("%016x", h.Sum64())
+		lean[i], out.Sessions[i] = &c, sessionTexts{id: s.ID, pairs: pairs}
+	}
+	return lean, out
 }

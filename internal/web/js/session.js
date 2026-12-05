@@ -79,11 +79,12 @@ function detail(s){
     li.querySelector(".pshort").hidden = open; li.querySelector(".pfull").hidden = !open; b.setAttribute("aria-expanded", open); b.textContent = open ? t("Show less") : pexpLabel(li.dataset.full ? {} : s.prompts[b.dataset.i]); });
   // プロンプトをコピー（そのまま次の依頼に使えるように）。切ったプロンプトは、kiroku serve なら全文を読んでから写す。保存した HTML では入っている分だけ写し、そう言う
   // AI の応答も同じ（切った応答は、kiroku serve なら /reply で全文を読む）
-  P.querySelectorAll(".pcopy").forEach(b => b.onclick = async e => { e.stopPropagation(); const r = await fullText(s, +b.dataset.i, b.classList.contains("rcopy")); if (!r) return;
+  P.querySelectorAll(".pcopy").forEach(b => b.onclick = async e => { e.stopPropagation(); if (textsPending()) return; const r = await fullText(s, +b.dataset.i, b.classList.contains("rcopy")); if (!r) return;
     const msg = r.cut ? t("Copied the first {n} characters", {n: commas(r.text.length)}) : "";
     copy(r.text, msg, msg ? 5000 : 0, b); });
+  const fd = P.querySelector(".fcode"); if (fd) fd.onclick = () => toggleCode(s, fd);
   const ff = P.querySelector(".ffull"); if (ff) ff.onclick = () => toggleFlowFull();
-  const fc = P.querySelector(".fcopy"); if (fc) fc.onclick = async () => { fc.disabled = true; // セッション全体（プロンプトと応答を順に）を Markdown で
+  const fc = P.querySelector(".fcopy"); if (fc) fc.onclick = async () => { if (textsPending()) return; fc.disabled = true; // セッション全体（プロンプトと応答を順に）を Markdown で
     try { const r = await sessionMarkdown(s); copy(r.text, r.cut ? t("Copied. Some long prompts or replies are cut; open with kiroku serve to copy them in full.") : "", r.cut ? 6000 : 0, fc); } finally { fc.disabled = false; } };
   P.querySelectorAll(".pload").forEach(b => b.onclick = async () => { // kiroku serve のときだけ、切ったプロンプトの全文をサーバーから読む
     b.disabled = true;
@@ -98,6 +99,55 @@ function detail(s){
   const pall = P.querySelector(".pall"); if (pall) pall.onclick = () => { const shown = [...P.querySelectorAll(".tl li[hidden]")]; shown.forEach(li => li.hidden = false); pall.remove();
     const first = shown.find(li => li.classList.contains("pr")); if (first) first.focus(); }; // 出した最初のプロンプトへ（フォーカスを失わないように）
   bindCopy(P);
+}
+const icoNode = k => { const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"); svg.setAttribute("class", "ic"); svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true"); // 印（ICON_PATH は kiroku の固定の SVG）を DOM で
+  new DOMParser().parseFromString(`<svg xmlns="${ns}">${ICON_PATH[k] || ""}</svg>`, "image/svg+xml").documentElement.childNodes.forEach(c => svg.append(document.importNode(c, true))); return svg; };
+const relPath = (f, root) => { f = String(f || ""); root = String(root || "").replace(/[\\/]+$/, ""); return root && f.startsWith(root + "/") ? f.slice(root.length + 1) : f; }; // プロジェクトの中なら、プロジェクトからのパス
+/* コードの変更（kiroku serve の /edits）: AI が編集のツールで変えた差分を、その編集のときのプロンプトの下に置く。
+   押したときだけ履歴から読む。差分の中身は他人の書いたコードや文も入るので、テキストとしてだけ出す */
+const CODE_FOLD = 6; // これより多くのファイルを変えたプロンプトは、コードの変更を 1 行に畳む
+async function toggleCode(s, b){
+  const ol = (b.closest(".sflow") || $("#panel")).querySelector(".tl"); if (!ol || b.disabled) return;
+  if (b.getAttribute("aria-pressed") === "true"){ ol.querySelectorAll("li.code").forEach(li => li.remove()); b.setAttribute("aria-pressed", "false"); return; }
+  b.disabled = true;
+  try { const r = await kfetch("edits?id=" + encodeURIComponent(s.id)); if (!r.ok) throw 0;
+    const j = await r.json(), groups = new Map();
+    (j.edits || []).forEach(e => { let pi = -1; s.prompts.forEach((p, i) => { if (p.t && p.t <= e.t) pi = i; }); if (!groups.has(pi)) groups.set(pi, []); groups.get(pi).push(e); });
+    if (!groups.size){ toast(t("No code changes found in this session's history."), 4000); return; }
+    const prs = [...ol.querySelectorAll("li.pr")];
+    const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }; // 差分は信頼できない文なので、textContent だけで組む
+    const n = v => Math.max(0, +v) || 0, pm = (ad, rm) => { const c = el("span", "cn"); c.append(el("b", "ca", "+" + commas(ad)), " ", el("b", "cr", "−" + commas(rm))); return c; };
+    const diff = e => { const pre = el("pre", "diff");
+      (Array.isArray(e.lines) ? e.lines : []).forEach(l => { const op = String(l).charAt(0), x = String(l).slice(1);
+        pre.append(op === "@" ? el("span", "dh", x ? "@@ " + x : "⋯") : el("span", op === "+" ? "da" : op === "-" ? "dr" : "dc", op === "+" || op === "-" ? op + " " + x : "  " + x)); });
+      if (e.more) pre.append(el("span", "dh", t("… {n} more lines", {n: commas(e.more)}))); return pre; };
+    groups.forEach((es, pi) => {
+      // プロンプトごとに、ファイル単位でまとめる（同じファイルを何度も直しても 1 行）。変えた行の多い順に並べ、大きな変更を上に
+      const byFile = new Map();
+      es.forEach(e => { const k = String(e.file || ""); if (!byFile.has(k)) byFile.set(k, {file: k, es: [], ad: 0, rm: 0, fail: 0}); const f = byFile.get(k); f.es.push(e); if (e.failed) f.fail++; else { f.ad += n(e.added); f.rm += n(e.removed); } }); // 失敗した編集は、変えた行に数えない
+      const files = [...byFile.values()].sort((x, y) => (y.ad + y.rm) - (x.ad + x.rm)), tad = files.reduce((t, f) => t + f.ad, 0), trm = files.reduce((t, f) => t + f.rm, 0);
+      const li = el("li", "code"), next = prs.find(x => +x.dataset.pi > pi); li.hidden = next ? next.hidden : false;
+      const av = el("span", "av rpav"); av.setAttribute("aria-hidden", "true"); av.append(icoNode("edit"));
+      const list = el("div", "cfiles");
+      files.forEach(f => { const d = el("details", "cedit" + (f.fail === f.es.length ? " cfail" : "")), sm = el("summary"), name = el("span", "mono cfile", relPath(f.file, s.projectPath));
+        name.title = f.file; sm.append(name);
+        if (f.es.length > 1) sm.append(el("span", "cnum", t("{n} edits", {n: f.es.length})));
+        sm.append(pm(f.ad, f.rm)); if (f.fail) sm.append(el("span", "pkind", f.es.length > 1 ? t("{n} failed", {n: f.fail}) : t("Failed")));
+        d.append(sm);
+        f.es.forEach(e => { if (f.es.length > 1){ const h = el("div", "cstep" + (e.failed ? " cfail" : "")); h.append(el("time", "", hm(e.t)), pm(n(e.added), n(e.removed))); if (e.failed) h.append(el("span", "pkind", t("Failed"))); d.append(h); }
+          d.append(diff(e)); });
+        list.append(d); });
+      const body = el("div", "cbody"), head = t("Code changed by AI · {files} · {edits}", {files: plural(files.length, "file"), edits: plural(es.length, "edit")});
+      if (files.length > CODE_FOLD){ // ファイルが多いときは 1 行に畳む（会話の流れを押し流さない）
+        const all = el("details", "cmany"), sm = el("summary", "chd"); sm.append(el("span", "", head), pm(tad, trm)); all.append(sm, list); body.append(all);
+      } else { const h = el("div", "chd"); h.append(el("span", "", head), pm(tad, trm)); body.append(h, list); }
+      if (j.cut) body.append(el("p", "note", t("Only the first edits are shown.")));
+      li.append(av, body);
+      ol.insertBefore(li, next || null);
+    });
+    b.setAttribute("aria-pressed", "true");
+  } catch { toast(t("Couldn't load the code changes. If kiroku serve is running, try again."), 5000); }
+  finally { b.disabled = false; }
 }
 /* kiroku serve の履歴ファイル（/history）。リンクの移動では鍵のヘッダーを付けられないので、kfetch で読み、
    Blob の URL から保存する。名前は履歴ファイルの名前（.zst はサーバーがほどいて返すので外す）。読めなければ知らせる */
@@ -219,7 +269,7 @@ function promptFlow(s){
     const txt = String(p.text || ""), long = txt.length > 240, fix = !p.kind && FIXRE.test(txt), cut = p.len > 0;
     const more = !cut ? "" : LIVE ? `<span class="pcut"> ${esc(t("(first {n} of {total} characters)", {n: PROMPT_RUNES, total: commas(p.len)}))} <button class="pload" data-i="${i}">${esc(t("Load the full prompt"))}</button></span>` : "…";
     const meta = [p.work ? [t("AI worked {time}", {time: span(p.work)}), t("From the prompt to the AI's last activity (an estimate from the history's timestamps)")] : null, p.wait && p.wait <= FLOW_GAP ? [t("you replied after {time}", {time: secs(p.wait)}), t("From the AI's last activity to your next prompt (an estimate)")] : null].filter(Boolean).map(([x, why]) => `<span title="${esc(why)}">${esc(x)}</span>`).join(" · "); // 意味は title で（流れの下に注釈の段落を置かない） // 1 つずつ折り返さない（「2m」と「0s」が別の行に分かれないように）
-    rows.push(`<li class="pr${fix ? " fix" : ""}${p.kind ? " " + esc(p.kind) : ""}" tabindex="-1"${hide()}><span class="av" aria-hidden="true">${ico("user")}</span><p><span class="sr">${esc(t("You:"))} </span>${fix ? `<span class="pkind fix">${esc(t("Correction?"))}</span>` : ""}${p.kind ? `<span class="pkind">${ico(p.kind)}${esc(PKIND()[p.kind] || p.kind)}</span>` : ""}${plen(p) >= BIG_PROMPT ? `<span class="pkind big">${esc(t("Long · {n} chars", {n: commas(plen(p))}))}</span>` : ""}<span class="ptext">${p.kind ? "<code>" : ""}${long ? `<span class="pshort">${esc(txt.slice(0,220))}…</span><span class="pfull" hidden>${esc(txt)}${more}</span> <button class="pexp" aria-expanded="false" data-i="${i}">${esc(pexpLabel(p))}</button>` : esc(txt)}${p.kind ? "</code>" : ""}</span></p><span class="pfoot"><time>${p.t ? hm(p.t) : ""}</time><button class="iconbtn pcopy" type="button" data-i="${i}" aria-label="${esc(t("Copy this prompt"))}" title="${esc(t("Copy this prompt"))}">${ico("copy")}</button></span></li>`);
+    rows.push(`<li class="pr${fix ? " fix" : ""}${p.kind ? " " + esc(p.kind) : ""}" data-pi="${i}" tabindex="-1"${hide()}><span class="av" aria-hidden="true">${ico("user")}</span><p><span class="sr">${esc(t("You:"))} </span>${fix ? `<span class="pkind fix">${esc(t("Correction?"))}</span>` : ""}${p.kind ? `<span class="pkind">${ico(p.kind)}${esc(PKIND()[p.kind] || p.kind)}</span>` : ""}${plen(p) >= BIG_PROMPT ? `<span class="pkind big">${esc(t("Long · {n} chars", {n: commas(plen(p))}))}</span>` : ""}<span class="ptext">${p.kind ? "<code>" : ""}${long ? `<span class="pshort">${esc(txt.slice(0,220))}…</span><span class="pfull" hidden>${esc(txt)}${more}</span> <button class="pexp" aria-expanded="false" data-i="${i}">${esc(pexpLabel(p))}</button>` : esc(txt)}${p.kind ? "</code>" : ""}</span></p><span class="pfoot"><time>${p.t ? hm(p.t) : ""}</time><button class="iconbtn pcopy" type="button" data-i="${i}" aria-label="${esc(t("Copy this prompt"))}" title="${esc(t("Copy this prompt"))}">${ico("copy")}</button></span></li>`);
     if (!p.reply && meta) rows.push(`<li class="rp quiet"${hide()}><span class="av rpav" aria-hidden="true">${ico("bot")}</span><p><span class="sr">${esc(t("AI:"))} </span><span class="pmeta">${meta} · ${esc(t("no text reply"))}</span></p></li>`); // 返事の文がなくても、AI が動いた時間は AI の側に（あなたの吹き出しに入れない）
     if (p.reply){ // 依頼と応答の間に起きたこと（コミットなど）は、応答より上に出す
       if (p.reply.t) flush(p.reply.t);
@@ -230,7 +280,7 @@ function promptFlow(s){
   flush(Infinity);
   const rest = s.prompts.length - FLOW_SHOW, also = hiddenEv ? ` (and ${plural(hiddenEv, "other event")})` : "";
   const showMore = JA ? (hiddenEv ? t("Show {n} more prompts (and {m} other events)", {n: rest, m: hiddenEv}) : t("Show {n} more prompts", {n: rest})) : `Show ${plural(rest, "more prompt")}${also}`;
-  const bar = `<div class="flowhd"><h3>${esc(t("Prompt flow"))}</h3><button class="pill fcopy" type="button" title="${esc(t("Copy the conversation as Markdown"))}">${ico("copy")}<span>${esc(t("Copy as Markdown"))}</span></button>${(on => `<button class="pill ffull" type="button" aria-pressed="${on}" title="${esc(t("Prompt flow full screen (F)"))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${on ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"}"/></svg><span>${esc(on ? t("Exit full screen") : t("Full screen"))}</span></button>`)($("#drawer").classList.contains("flowfull"))}</div>`; // 出し方の切り替えと凡例は置かない（印には title と読み上げの名前がある）
+  const bar = `<div class="flowhd"><h3>${esc(t("Prompt flow"))}</h3><button class="pill fcopy" type="button" title="${esc(t("Copy the conversation as Markdown"))}">${ico("copy")}<span>${esc(t("Copy as Markdown"))}</span></button>${LIVE && s.nFiles && /\.(jsonl(\.zst)?|sqlite3?|db)$/.test(s.file || "") ? `<button class="pill fcode" type="button" aria-pressed="false" title="${esc(t("Show the code AI changed under each prompt"))}">${ico("edit")}<span>${esc(t("Code changes"))}</span></button>` : ""}${(on => `<button class="pill ffull" type="button" aria-pressed="${on}" title="${esc(t("Prompt flow full screen (F)"))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${on ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"}"/></svg><span>${esc(on ? t("Exit full screen") : t("Full screen"))}</span></button>`)($("#drawer").classList.contains("flowfull"))}</div>`; // 出し方の切り替えと凡例は置かない（印には title と読み上げの名前がある）
   const cutNote = !LIVE && s.prompts.some(p => p.len > 0 || (p.reply && p.reply.len > 0)) ? `<p class="note">${esc(t("Long prompts and replies end with … here. Open with kiroku serve to read them in full."))}</p>` : "";
   return `${bar}${cutNote}<ol class="tl">${rows.join("")}</ol>${rest > 0 ? `<button class="more pall">${esc(showMore)}</button>` : ""}`;
 }
