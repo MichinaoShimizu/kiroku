@@ -28,6 +28,53 @@ Status: proposed · adopted #<issue> · declined <reason> · deferred <until / w
 - <mismatch for /source-audit, /price-update or /quality-audit>
 ```
 
+## 2026-12-08 — all at 94b59e9 (v5.3.0)
+
+All sources and all axes. Baseline: the 2026-12-02 run (Claude Code 2.1.334, Codex 0.173.0 / codex-rs 76d282a, Kiro IDE 1.6.8, CLI 3.8.0, Crew ae74380e). IDs continue from P-202612-4.
+
+### Upstream versions seen
+| Agent | Version | Changes that matter to users |
+|---|---|---|
+| Claude Code | 2.1.335–2.1.339 (CHANGELOG b4b6968; 2.1.338 not listed) | Haiku 5.5 on Bedrock, Vertex and Foundry; the first message after a pause or resume was sometimes sent and counted twice before 2.1.339; `/btw` after a break no longer re-sends the whole conversation (`promptCacheTtl`); the status line's context percentages count against the auto-compact window (2.1.336); a line when auto-compaction gives up (2.1.336, transcript shape unknown); `Interrupt` hook event; skills can run in the background; several fixes for transcripts losing messages. Prices unchanged; Sonnet 5 stays at $2/$10; Opus 4.1 / 4 and Sonnet 4.5 / 4 marked retired |
+| Codex | 0.174.0 (released); codex-rs 76d282a..0471024 (0.175.0 alphas only) | Released: per-subagent service tier (`spawn_service_tier_override`), `/status` with live limits. Unreleased: guardian (auto-review) usage written as `raw_response_completed` with a `guardian` object (#65312); spend caps with `unit`; new plan IDs; `client_turn_id` on turn events; goal tools under `goals.*`; `spawn_environment_ids`. Bundled models.json and prices unchanged |
+| Kiro IDE / CLI | IDE 1.6.32, 1.6.42; CLI 3.8.1, 3.8.2 | Amazon Ergo (1M, 1.2x) in preview; CLI 3.8.1 makes `kiro-cli acp` V3 sessions use the saved compaction settings (affects Crew-run sessions). IDE releases are trust and MCP fixes only |
+| Kiro Crew | 0.14.2 (2026-12-04), 0.14.3 (2026-12-06); 0.15.0 in CHANGELOG (unreleased); HEAD 7b02eb18 | Deleting a chat now deletes its archived history (0.14.2); Ergo in the model registry (0.14.3); 0.15.0: usage-limit failover to the next backend (still writes `usage_limit` with `reset_at`), idle compaction of dashboard chats (off by default; trigger not in the crew log), UI-only spend views |
+
+### Proposals
+| ID | Title | Axes | Score | Size | Status |
+|---|---|---|---|---|---|
+| P-202612-5 | Session review prompt: reset time and compaction kind in the timeline | literacy, cost | 2.0 | S | proposed |
+| P-202612-6 | Tokens by type: show the 1-hour share of Claude Code cache writes | cost, literacy | 2.0 | S | proposed |
+| P-202611-3 | Usage limit hits in the day report (carried; notes added) | cost, literacy | 2.0 | S | proposed |
+
+Status: proposed · adopted #<issue> · declined <reason> · deferred <until / waiting for>
+
+Notes:
+- P-202612-5: `reviewEvents` (internal/web/js/session.js:306-307) writes bare "Hit a usage limit" and "Conversation compacted", while the view's `flowEvents` (session.js:217, 219) adds `limitReset` and `compactKind` (review.js:7-13). Add both to the prompt. The reset value differs by agent: Codex and Crew give a time (shown in the prompt's stated offset; Crew's is its own reading of the error text, docs/sources.md:273), Claude Code gives the error text as written (it may have no date or its own zone name), so write it as "resets (as written in the error): …" there, not as a time in the stated offset. Compaction kind is Claude Code only (Codex None, Kiro no marker); leave it out when `compactKind` is "", never default to "manual". Say "automatic", not "the context filled up": the `trigger` of idle compactions (2.1.290+) is not confirmed in testdata. Goes through `/report-eval`. Checked in code by this run.
+- P-202612-6: `WeekUsage.CW` is `tot.CW + tot.CW1h` (internal/report/week.go:678) and `insTokens` shows one "Cache write" row (internal/web/js/insight.js:881). Claude Code records the 5-minute / 1-hour split (docs/sources.md:36); 1-hour writes cost 2x the input price against 1.25x, and `promptCacheTtl` / `subagentPromptCacheTtl` are the official settings that choose it. Smallest form: keep the one "Cache write" row and add "of which 1-hour (Claude Code): N (x%)" under it when 1-hour writes are above 0. Don't label the rest "5-minute": Codex writes are priced at the 30-minute rate (codex.go:190) and Crew's TTL is unknown (crew.go:1694). Older Claude Code lines without the breakdown count all writes as 5-minute (internal/core/usage.go:496-501), so say "at least". No good or bad: a 1-hour TTL can save reads after gaps. Subscription users are not billed by token; the text says "at API rates", like the rest of the view.
+- P-202611-3 (new notes): still absent (`reportDayNumbers`, panels.js:153 onward). `limitHits` (review.js:3) counts per session, so one account limit stopping two sessions counts 2 and a subagent's hit counts for its parent: label it "usage limit hits (per session)" or merge hits within a minute. Name the agents that record hits (Claude Code, Codex, Kiro Crew; `core.Records`, internal/core/records.go:20-27) so the previous-day column doesn't read 0 for Kiro IDE / CLI. A hit can come from use kiroku can't see (browser, desktop app; docs/guide.md:325): the prompt must not tie it to that day's sessions.
+
+### Updates to earlier proposals
+- P-202612-3: adopted (PR #601, via `/source-audit` for #593; no `[request]` issue)
+- P-202612-4: adopted with option (c) (PR #603; the maintainer chose (c))
+- P-202611-3, -4, -5, -6 to -9, P-202612-1, -2: no issue yet; still proposed
+
+### Not proposed
+- Codex 5-hour / weekly window use on screen — shown before and removed in v3.0.0 with the other agent-specific metrics ("their definitions differ by agent", CHANGELOG.md:616; internal/core/native.go:3); `used_percent` is account-wide and the peak is about 100% exactly when a hit happens. No new evidence (precondition 6)
+- Claude Code spend-limit `used_usd` / `limit_usd` — status line only, not in history (precondition 3)
+- Kiro Ergo credit multiplier, Kiro trial credits — multipliers and plans are Not carried; Kiro records credits itself
+- Crew 0.15.0 idle compactions as their own count — the crew log's `compaction/applied` carries no trigger and is Not read (precondition 3)
+- Crew 0.15.0 Bot Usage, Sub-agents spend, Spend by folder — Crew UI views built from the usage rows kiroku already reads; nothing new in history
+- Codex new plan IDs, spend cap `unit`, `client_turn_id`, goal tool namespace — Not read, and nothing a user would act on from them alone
+- A Worth a look rule for compactions — no threshold that holds across agents; would put good or bad on a count (the Worth a look policy)
+
+### Passed on
+- `/source-audit` (Kiro Crew): 0.14.2 deletes a chat's archived history when the chat is deleted (kirocrew CHANGELOG.md:576); add it to docs/sources.md "History retention" and docs/guide.md:512, next to `kiroku serve --archive`. Crew's model registry has rows for Ergo but none for Fable 5.2, Opus 5, Sonnet 5 or GPT/Grok on the kiro-cli provider; check what `context_window` holds for those rows. docs/sources.md:90 ("carry only the key") is stale next to :91 (`acp_session_id`)
+- `/source-audit` (Codex, when 0.175.0 is released): guardian usage in `raw_response_completed.guardian` (#65312) names the review model, which can be a priced model when overridden (codex.go:1069 skips it as unpriced); `incomplete_error` records are kept out of thread totals and must not be counted twice. `spawn_service_tier_override.inherited_service_tier` vs the child's own `service_tier`
+- `/source-audit` (Claude Code): whether the 2.1.336 "auto-compaction gave up" line and the `Interrupt` hook reach the transcript; which `compactMetadata.trigger` idle compactions write; first messages sent twice before 2.1.339 (counted twice in usage, per the CHANGELOG) — whether kiroku should note it for those versions; Kiro Ergo model ID and 1M window in internal/core/context.go
+- `/quality-audit` (prompts): the session review Numbers table (session.js:326) and the day report (panels.js:129-130) print 0 compactions / limit hits for agents that record neither (Kiro IDE / CLI V3 and V2 for both, Kiro Crew for compactions; `core.Records`); they should say "not recorded" (precondition 3)
+- Issue #593 is still open: docs/upstream/agents.md is behind (Claude Code 2.1.339, Codex 0.174.0, Kiro CLI 3.8.2, Kiro IDE 1.6.42, Kiro Crew 0.14.3)
+
 ## 2026-12-02 — upstream at cd62b36 (v5.3.0)
 
 Upstream only. The 2026-11-27 run (PR #584) is the section below; the 2026-11-29 run (PR #592) was closed without merging. Their versions are the baseline here, and their IDs (up to P-202612-2) are not reused.
