@@ -1,10 +1,14 @@
 package source
 
 import (
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MichinaoShimizu/kiroku/internal/core"
 )
 
 func writeJSONL(t *testing.T, body string) string {
@@ -77,6 +81,37 @@ func TestCodeEditsSQLite(t *testing.T) {
 		if es, _, _ := CodeEditsSQLite(db, id); len(es) != 0 {
 			t.Errorf("id %q read %+v", id, es)
 		}
+	}
+}
+
+// データベースを読めない・表の形が違うときは、その誤りを返す（会話が「ない」ことにしない）。行がないときだけ ErrNotExist。
+func TestCodeEditsSQLiteErrors(t *testing.T) {
+	garbage := filepath.Join(t.TempDir(), "data.sqlite3")
+	if err := os.WriteFile(garbage, []byte(strings.Repeat("not a database ", 512)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CodeEditsSQLite(garbage, "conv-x"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("corrupt database: err = %v, want a read error", err)
+	}
+	if err := (&QStore{Label: "Kiro CLI (SQLite)", DB: garbage}).Load(func(*core.Builder) {}); err == nil {
+		t.Error("QStore.Load on a corrupt database: err = nil, want a read error")
+	}
+
+	odd := filepath.Join(t.TempDir(), "data.sqlite3")
+	db, err := sql.Open("sqlite", odd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE conversations_v2 (key TEXT, conversation_id TEXT, value TEXT)`); err != nil { // updated_at がない
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, _, err := CodeEditsSQLite(odd, "conv-x"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("unexpected schema: err = %v, want a query error", err)
+	}
+
+	if _, _, err := CodeEditsSQLite(qHistoryDB(t, nil), "other"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing conversation: err = %v, want ErrNotExist", err)
 	}
 }
 

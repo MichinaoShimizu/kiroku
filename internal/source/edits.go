@@ -3,6 +3,7 @@ package source
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,11 +209,25 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 		return nil, false, err
 	}
 	defer db.Close()
+	// 読めないデータベース・表の形が違うなどの誤りは、そのまま返す（「会話がない」にしない）。行がないときだけ見つからない
 	value := ""
-	if has(db, "conversations_v2") {
-		_ = db.QueryRow(`SELECT value FROM conversations_v2 WHERE conversation_id = ? ORDER BY updated_at DESC LIMIT 1`, id).Scan(&value)
+	v2, err := has(db, "conversations_v2")
+	if err != nil {
+		return nil, false, err
 	}
-	if value == "" && has(db, "conversations") { // 古い表はフォルダごとの行で、会話 ID は中身にある。Load と同じく新しく保存した行から
+	if v2 {
+		err := db.QueryRow(`SELECT value FROM conversations_v2 WHERE conversation_id = ? ORDER BY updated_at DESC LIMIT 1`, id).Scan(&value)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, false, err
+		}
+	}
+	v1 := false
+	if value == "" {
+		if v1, err = has(db, "conversations"); err != nil {
+			return nil, false, err
+		}
+	}
+	if v1 { // 古い表はフォルダごとの行で、会話 ID は中身にある。Load と同じく新しく保存した行から
 		r, err := db.Query(`SELECT key, value FROM conversations ORDER BY rowid DESC`)
 		if err != nil {
 			return nil, false, err
@@ -220,7 +235,7 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 		for r.Next() {
 			var key, v string
 			if r.Scan(&key, &v) != nil {
-				continue
+				continue // 読めない行は飛ばす（Load と同じ）
 			}
 			var conv any
 			if json.Unmarshal([]byte(v), &conv) == nil && firstNonEmpty(core.Str(core.Map(conv)["conversation_id"]), key) == id {
@@ -228,7 +243,11 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 				break
 			}
 		}
+		err = r.Err()
 		r.Close()
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	if value == "" {
 		return nil, false, os.ErrNotExist
