@@ -5,7 +5,7 @@ const INS_VOL = new Set(["cache", "offhours", "switches", "cost", "credits", "to
 const INS_USE = new Set(["cost", "credits", "tokens", "active"]); // 使った量（累積の線と利用上限の印を重ねる）
 const INS_N = 12, INS_MIN = 4; // 比べる期間の数と、比べるのに要る最低の数（それより少なければ「まだ比べられない」と言う）
 const INS_ADD = new Set(["cost", "credits", "active", "prompts", "tokens", "gitCommits", "gitLines", "prs", "merges", "reviews", "approvals", "pushes", "aiLines", "limits", "longctx", "friction", "bigPrompts", "focus"]); // 期間の長さに比例して増える指標（途中の期間は、このペースで期間を終えたときの値で比べる）
-const INS_SHORT = () => ({cost: t("Estimated cost"), credits: t("Credits"), tokens: t("Tokens"), active: t("Active time"), gitLines: t("Git lines"), costPerCommit: t("Estimated cost per AI commit"), tokensPerCommit: t("Tokens per AI commit"), costPerHour: t("Estimated cost per session hour"), creditsPerHour: t("Credits per hour"), tokensPerHour: t("Tokens per hour"), costPerDay: t("Estimated cost per active day"), creditsPerDay: t("Credits per day"), tokensPerDay: t("Tokens per day"), costPerSes: t("Estimated cost per session"), creditsPerSes: t("Credits per session"), tokensPerSes: t("Tokens per session"), costPerAsk: t("Estimated cost per prompt"), creditsPerAsk: t("Credits per prompt"), tokensPerAsk: t("Tokens per prompt"), pushes: t("Pushes"), costPerPush: t("Estimated cost per push"), creditsPerPush: t("Credits per push"), tokensPerPush: t("Tokens per push"), costPerPr: t("Estimated cost per pull request"), creditsPerPr: t("Credits per PR"), tokensPerPr: t("Tokens per PR"), costPerMerge: t("Estimated cost per PR merge"), creditsPerMerge: t("Credits per PR merge"), tokensPerMerge: t("Tokens per PR merge"), costPerReview: t("Estimated cost per PR review"), creditsPerReview: t("Credits per PR review"), tokensPerReview: t("Tokens per PR review"), cache: t("Cache"), fix: t("Corrections"), wait: t("Wait")}); // グラフの縦軸の名前（短い名前。推定費用は見出しと同じく「推定費用」と書く）
+const INS_SHORT = () => ({cost: t("Estimated cost"), credits: t("Credits"), tokens: t("Tokens"), active: t("Active time"), gitLines: t("Git lines"), costPerCommit: t("Estimated cost per AI commit"), tokensPerCommit: t("Tokens per AI commit"), costPerHour: t("Estimated cost per session hour"), creditsPerHour: t("Credits per hour"), tokensPerHour: t("Tokens per hour"), costPerDay: t("Estimated cost per active day"), creditsPerDay: t("Credits per day"), tokensPerDay: t("Tokens per day"), costPerSes: t("Estimated cost per session"), creditsPerSes: t("Credits per session"), tokensPerSes: t("Tokens per session"), costPerAsk: t("Estimated cost per prompt"), creditsPerAsk: t("Credits per prompt"), tokensPerAsk: t("Tokens per prompt"), pushes: t("Pushes"), costPerPush: t("Estimated cost per push"), creditsPerPush: t("Credits per push"), tokensPerPush: t("Tokens per push"), costPerPr: t("Estimated cost per PR opened"), creditsPerPr: t("Credits per PR opened"), tokensPerPr: t("Tokens per PR opened"), costPerMerge: t("Estimated cost per PR merge"), creditsPerMerge: t("Credits per PR merge"), tokensPerMerge: t("Tokens per PR merge"), costPerReview: t("Estimated cost per PR review"), creditsPerReview: t("Credits per PR review"), tokensPerReview: t("Tokens per PR review"), cache: t("Cache"), fix: t("Corrections"), wait: t("Wait")}); // グラフの縦軸の名前（短い名前。推定費用は見出しと同じく「推定費用」と書く）
 // 量の切り替えの名前（サマリーのどのカードでも同じ）。名前の決まり：見出し・数字の名前・文では正式な名前（推定費用・Kiro クレジット）、切り替えのボタンでは短い名前（費用・クレジット）。
 // 時間は 2 つを分ける：稼働時間（Active time。同時に動いていたセッションは 1 度だけ数える）と、セッション時間（Session time。セッションごとの稼働を足す。重なりもそれぞれ数える）
 const INS_STIME = () => fx(t("Session time adds up each session's own active time, so sessions that ran at once each count; Active time counts that time once"));
@@ -187,7 +187,7 @@ function insSpark(b, label, W = 480, bar = false){
   // 棒のグラフでは x 軸のすぐ下の段に（棒の上に重ねると、棒の色に紛れる）、線のグラフでは x 軸の上に
   const lim = !use ? "" : ps.map((q, i) => ({i, q, h: lh[i]})).filter(z => z.h.length && z.q.v != null).map(({i, h}) => {
     const lx = x(i) - (bar && h.length > 1 ? 5 : 0), ty = bar ? +y0 + 11 : +y0;
-    const rows = h.slice(0, 6).map(z => z.r ? t("{time} (resets {r})", {time: `${md(z.t)} ${hm(z.t)}`, r: z.r}) : `${md(z.t)} ${hm(z.t)}`).concat(h.length > 6 ? ["…"] : []);
+    const rows = h.slice(0, 6).map(limitAt).concat(h.length > 6 ? ["…"] : []);
     return `<path class="slim" d="M${lx.toFixed(1)} ${(ty - 7).toFixed(1)}l-4.5 7h9z"/>${h.length > 1 ? `<text class="slimn${bar ? " s" : ""}" x="${(bar ? lx + 5.5 : lx).toFixed(1)}" y="${(bar ? ty : ty - 10).toFixed(1)}">×${h.length}</text>` : ""}<rect class="hit slimhit" x="${(x(i) - 6 - (bar ? 4 : 0)).toFixed(1)}" y="${(ty - 10).toFixed(1)}" width="${bar ? 20 : 12}" height="12"${tipAttr(h.length === 1 ? t("Usage limit hits") : `${t("Usage limit hits")} ×${h.length}`, rows)}/>`; }).join("");
   const yt = (INS_SHORT()[k] || label || insName(k)), xt = st.mode === "month" ? t("Month") : t("Week");
   // 途中の期間の値は期間の終わりの推定なので、読み上げでもそう言い、今までの値を先に（積み上げの区分も今までの量）
@@ -356,7 +356,7 @@ function insHeadlines(F){
   for (const [key, k, label, by] of [["merge", "merges", t("PR merges"), t("Merged by AI")], ["review", "reviews", t("PR reviews"), t("Submitted by AI")], ["approve", "approvals", t("PR approvals"), t("Approved by AI")]]){
     const b = insBase(k), v = o[k] || 0; if (b && (v || seen(k))) tile("out", key, label, b, `${v}`, [{n: by}, vsk(k, v)], "", k); }
   // ── 単価：量（費用・クレジット・トークン）÷ 出力（コミット・push・PR）。割る範囲を名前に入れ、「分子 ÷ 分母」をいつも値の下に出す ──
-  const UL = {cost: [t("Estimated cost per push"), t("Estimated cost per pull request"), usd, t("Estimated cost per Git commit")], credits: [t("Kiro credits per push"), t("Kiro credits per pull request"), cr1, t("Kiro credits per Git commit")], tokens: [t("Tokens per push"), t("Tokens per pull request"), tok, t("Tokens per Git commit")]};
+  const UL = {cost: [t("Estimated cost per push"), t("Estimated cost per PR opened"), usd, t("Estimated cost per Git commit")], credits: [t("Kiro credits per push"), t("Kiro credits per PR opened"), cr1, t("Kiro credits per Git commit")], tokens: [t("Tokens per push"), t("Tokens per PR opened"), tok, t("Tokens per Git commit")]};
   const ULX = {merge: {cost: t("Estimated cost per PR merge"), credits: t("Kiro credits per PR merge"), tokens: t("Tokens per PR merge")}, review: {cost: t("Estimated cost per PR review"), credits: t("Kiro credits per PR review"), tokens: t("Tokens per PR review")}};
   // コミットあたり：AI が実行したコミットがあれば、費用とトークンは Claude Code の分 ÷ AI のコミット（どのコミットを実行したかを記録するのは Claude Code だけで、こちらがより正確）。
   // それ以外（クレジットと、AI のコミットがない期間の費用・トークン）は、期間の合計 ÷ Git のコミット（出力のパネルと同じ数）。Git のコミットは AI の分だけを取り出せないので、そう書き添える
@@ -449,11 +449,40 @@ function insightH(F){
   return `<section class="insight" aria-labelledby="ins-h"><h3 id="ins-h" class="sr">${esc(t("Overview"))}</h3>${insHeadlines(F)}${(sk => { const cu = insCum(), box = b => b ? `<div class="inscol iskw">${b}</div>` : ""; return sk || cu ? `<div class="isflow${sk && cu ? " two" : ""}">${box(sk)}${box(cu)}</div>` : ""; })(insSankey())}
     <div class="insg">${body}</div></section>`;
 }
+// skForms は、字（text）の形の候補（data-f。[前の字, 後ろの字] の並び。前を .skm、後ろを .skv の tspan に入れる）
+const skForms = tx => { try { const f = JSON.parse(tx.dataset.f || "[]"); return Array.isArray(f) ? f.filter(x => Array.isArray(x) && x.length === 2) : []; } catch (e) { return []; } };
+const skSet = (tx, [a, b]) => { const [m, v] = tx.querySelectorAll("tspan"); if (m && v){ m.textContent = String(a); v.textContent = String(b); } };
+// skFit は、サンキーの字を画面で 11px 以上に保ったまま、入る形を選んで置く（CSS が --k で字を大きくしたあとに測る）。
+// 帯の根元の字（.skf）：先の節まで届かず、字の高さが帯に収まる、いちばん長い形。どれも入らなければ出さない（触れれば吹き出し）。
+// 節の名前（.skt）：列ごとに字の大きさに合わせて縦に間を空けて並べ直し（引き出し線も引き直す）、横の場所（data-lo〜data-hi）に入る形。入らなければ名前を詰める
+function skFit(svg){
+  svg.querySelectorAll("text.skf").forEach(tx => { tx.removeAttribute("visibility"); const fs = parseFloat(getComputedStyle(tx).fontSize) || 11, F = skForms(tx);
+    const ok = () => { const b = tx.getBBox(); return b.width > 0 && b.x + b.width <= +tx.dataset.xmax && fs <= +tx.dataset.h + 1; };
+    if (!F.length || !F.some(f => (skSet(tx, f), ok()))){ if (F.length) skSet(tx, F[0]); tx.setAttribute("visibility", "hidden"); } });
+  // 列の見出しは、大きくした字の頭が図の上の端（-18）からはみ出さない高さに
+  svg.querySelectorAll("text.skh").forEach(tx => tx.setAttribute("y", Math.max(-2, -18 + (parseFloat(getComputedStyle(tx).fontSize) || 11) * .8).toFixed(1)));
+  svg.querySelectorAll("path.sklead").forEach(x => x.remove());
+  const cols = new Map(); svg.querySelectorAll("text.skt[data-c]").forEach(tx => { const c = tx.dataset.c; if (!cols.has(c)) cols.set(c, []); cols.get(c).push(tx); });
+  cols.forEach(ts => { const fs = parseFloat(getComputedStyle(ts[0]).fontSize) || 11, gap = fs * 1.25, off = fs * .36, bot = (+svg.dataset.bot || Infinity) - fs * .25;
+    let last = -Infinity; const ys = ts.map(tx => (last = Math.max(+tx.dataset.mid + off, last + gap)));
+    for (let j = ys.length - 1; j >= 0; j--) ys[j] = Math.min(ys[j], j === ys.length - 1 ? bot : ys[j + 1] - gap); // 図の下にはみ出す分は上へ戻す
+    // 左は字の大きさの 2 割まではみ出してよい（DejaVu Sans の「w」などは、字の形が書き始めより左に出る。それで「web-app」が 1 字も入らないと見ていた）
+    const fits = tx => { const b = tx.getBBox(); return b.x >= +tx.dataset.lo - .5 - fs * .2 && b.x + b.width <= +tx.dataset.hi + .5; };
+    // 形は列でそろえる（名前と量と割合・名前と割合・名前だけ）。列のどれもが入る、いちばん長い形
+    const nf = Math.max(0, ...ts.map(tx => skForms(tx).length)); let fi = 0;
+    while (fi < nf - 1 && !ts.every(tx => { const F = skForms(tx); if (F.length) skSet(tx, F[Math.min(fi, F.length - 1)]); return fits(tx); })) fi++;
+    ts.forEach((tx, j) => { const y = ys[j], mid = +tx.dataset.mid, lx = +tx.getAttribute("x"), F = skForms(tx); tx.setAttribute("y", y.toFixed(1));
+      if (F.length){ skSet(tx, F[Math.min(fi, F.length - 1)]); const name = String(F[0][0]); // 名前だけでも入らなければ、入るまで詰める（名前の全体は節の吹き出しと、狭い画面の一覧に）
+        tx.removeAttribute("visibility");
+        for (let n = name.length - 1; n >= 1 && !fits(tx); n--) skSet(tx, [name.slice(0, n) + "…", ""]);
+        if (!fits(tx)) tx.setAttribute("visibility", "hidden"); } // 1 字でも入らない（書体が広い）ときは出さない
+      if (Math.abs(y - off - mid) > 2){ const ln = document.createElementNS("http://www.w3.org/2000/svg", "path"); ln.setAttribute("class", "sklead");
+        ln.setAttribute("d", `M${tx.dataset.ex} ${mid.toFixed(1)} L${tx.dataset.c === "0" ? lx + 2 : lx - 2} ${(y - off).toFixed(1)}`); tx.before(ln); } }); }); }
 // skBack は、サンキーの名前（エージェント・プロジェクト・成果）の後ろに、カードの地の色の丸い札を敷く（色の帯の上に字が直接乗らないように）。
 // 字の幅は書体と大きさ（狭いカードでは大きくする）で変わるので、描いたあとに測って置き、画面の幅が変わったら置き直す
 function skBack(R){ cumFit(R); (R || document).querySelectorAll(".isk svg").forEach(svg => { svg.querySelectorAll("rect.skbg").forEach(x => x.remove());
-  svg.querySelectorAll("text.skf").forEach(tx => tx.removeAttribute("visibility"));
-  svg.querySelectorAll("text.skf[data-xmax]").forEach(tx => { const b = tx.getBBox(); if (b.width && b.x + b.width > +tx.dataset.xmax) tx.setAttribute("visibility", "hidden"); }); // 帯の根元の字が先の節まで届くなら出さない
+  // サンキーの字は、図が縮んでも画面で 11px より小さくしない（描いた幅 ÷ viewBox の幅を --k に入れ、CSS で割り戻す。1440 px の画面でも 8px ほどに縮んでいた）
+  const w = svg.getBoundingClientRect().width, vw = svg.viewBox.baseVal.width; if (w > 0 && vw > 0){ svg.style.setProperty("--k", (vw / w).toFixed(3)); skFit(svg); }
   svg.querySelectorAll("text.skt, text.skf").forEach(tx => { if (!tx.checkVisibility() || tx.getAttribute("visibility") === "hidden") return; const b = tx.getBBox(); if (!b.width) return;
     const r = document.createElementNS("http://www.w3.org/2000/svg", "rect"); r.setAttribute("class", "skbg");
     r.setAttribute("x", (b.x - 4).toFixed(1)); r.setAttribute("y", (b.y - 1).toFixed(1)); r.setAttribute("width", (b.width + 8).toFixed(1)); r.setAttribute("height", (b.height + 2).toFixed(1)); r.setAttribute("rx", "4");
@@ -509,7 +538,7 @@ function bindInsight(R){
     if (el.matches(".stat, .mrow")){ const kt = lab.parentElement.querySelector(":scope > .kt"); if (kt) kt.querySelector(":scope > span").after(b); else lab.after(b); } else { if (/^H\d$/.test(lab.tagName)) lab.setAttribute("aria-label", name); (lab.querySelector(":scope > .kt") || lab).append(b); } });
   requestAnimationFrame(() => skBack(R));
   insPack(R);
-  R.querySelectorAll("[data-skm]").forEach(b => b.onclick = () => { st.insSkMan = !st.insSkMan; store.set("insSkMan", st.insSkMan); summary(); const nb = $("#review").querySelector("[data-skm]"); if (nb) nb.focus(); }); // 手動のコミット・push も含める
+  R.querySelectorAll("[data-skm]").forEach(b => b.onclick = () => { st.insSkMan = !st.insSkMan; store.set("insSkMan", st.insSkMan); summary(); const nb = $("#review").querySelector("[data-skm]"); if (nb) nb.focus(); }); // 手動の push も含める（コミットは数えない）
   for (const [attr, key] of [["skk", "insSk"]]) R.querySelectorAll(`[data-${attr}]`).forEach(b => b.onclick = () => { st[key] = b.dataset[attr]; store.set(key, st[key]); summary(); const nb = $("#review").querySelector(`[data-${attr}="${CSS.escape(b.dataset[attr])}"]`); if (nb) nb.focus(); });
   R.querySelectorAll("[data-wfk]").forEach(b => b.onclick = () => { st.insWf = b.dataset.wfk; store.set("insWf", st.insWf); summary(); const nb = $("#review").querySelector(`[data-wfk="${CSS.escape(b.dataset.wfk)}"]`); if (nb) nb.focus(); });
   R.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => { st.insWk = b.dataset.wk; store.set("insWk", st.insWk); summary(); const nb = $("#review").querySelector(`[data-wk="${CSS.escape(b.dataset.wk)}"]`); if (nb) nb.focus(); });
@@ -631,7 +660,7 @@ function insPct(xs){ const tot = xs.reduce((a, v) => a + Math.max(0, v), 0); if 
 /* insSankey は、量（費用・クレジット・トークン・時間）がエージェント → プロジェクト → GitHub に反映したか へどう流れたか。
    右の列は、そのセッションの履歴にある、AI が実行して成功したことだけで決める（ほかのセッションとのつながりは推し量らない）：
    GitHub に反映（push・PR の作成・マージ・レビュー・コメントなど GitHub への書き込み）＞ 手元の変更だけ（ファイルの変更・コミット）＞ 変更なし（ツールのみ・会話だけ）。
-   「手動も含める」なら、同じ時期の手動の push・コミットも数える。編集を記録しないエージェント（Kiro Crew の一部）で、上の事実がないものは「記録なし」。
+   「手動の push も含める」なら、同じ時期の手動の push も数える（手動のコミットは数えない）。編集を記録しないエージェント（Kiro Crew の一部）で、上の事実がないものは「記録なし」。
    プロジェクトは多い順に 6 つまで、残りは「その他」。帯の太さは量に比例する */
 function insSankey(){
   const {ws, we} = period(), ss = DATA.filter(s => s.start >= ws && s.start < we);
@@ -641,9 +670,9 @@ function insSankey(){
   const xs = ss.map(s => ({s, v: val[k](s)})).filter(x => x.v > 0); if (xs.length < 2) return "";
   const pt = new Map(); xs.forEach(x => pt.set(x.s.project, (pt.get(x.s.project) || 0) + x.v));
   const topP = [...pt].sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]), OTH = t("Other"), pj = p => topP.includes(p) ? p : OTH;
-  const GHC = t("Changed GitHub"), LOC = t("Local changes only"), NOCH = t("No changes"), UNK = t("Not recorded");
+  const GHC = t("Reached GitHub"), LOC = t("Local changes only"), NOCH = t("No changes"), UNK = t("Not recorded");
   const STG = [GHC, LOC, NOCH, UNK], ord = Object.fromEntries(STG.map((x, i) => [x, i]));
-  // 「手動も含める」をオンにすると、セッションの間（終わってから 10 分まで）に同じプロジェクトであった push（この PC の git reflog）とコミット（git log）も、そのセッションのものに数える。
+  // 「手動も含める」をオンにすると、セッションの間（終わってから 10 分まで）に同じプロジェクトであった push（この PC の git reflog）も、そのセッションのものに数える（手動のコミットは数えない）。
   // 手動の PR やコメントは、GitHub に問い合わせないとわからないので含めない
   const man = !!st.insSkMan, manPush = s => (META.push || []).some(p => p.project === s.project && p.t >= s.start && p.t <= s.end + 600);
   const did = s => { const o = s.outputs || {};
@@ -669,27 +698,32 @@ function insSankey(){
   const paths = lk.map(([[ci, a, b], v]) => { const i = +ci, A = pos[i].get(a), Bn = pos[i + 1].get(b), h = v * sc;
     const y0 = A.y + A.o, y1 = Bn.y + Bn.oi; A.o += h; Bn.oi += h; const x0 = xout(i), x1 = X[i + 1], xm = (x0 + x1) / 2;
     // 量と、何に対する割合かを言葉で添えた 2 つの割合（「$16.86 · 全体の 49% · web-app の 82%」）。先の節まではみ出す字は、描いたあとに skBack が隠す（data-xmax）
-    const src = a.length > 14 ? a.slice(0, 13) + "…" : a, inSrc = Math.round(v * 100 / (cols[i].get(a) || v));
-    if (h >= 13) flab.push(`<text class="skf" data-xmax="${x1 - 4}" x="${x0 + 6}" y="${(y0 + h / 2 + 3.5).toFixed(1)}">${esc(`${fv(v)} · ${t("{pc}% of all", {pc: Math.round(v * 100 / tot)})}`)}<tspan class="skv">${esc(" · " + t("{pc}% of {name}", {name: src, pc: inSrc}))}</tspan></text>`);
+    // 字は画面で 11px より小さくしないので、全部が入らない帯では短い形（量と全体の割合・量と % ・% だけ）を順に試す（data-f。skBack が選ぶ）
+    const src = a.length > 14 ? a.slice(0, 13) + "…" : a, inSrc = Math.round(v * 100 / (cols[i].get(a) || v)), pa = Math.round(v * 100 / tot), m0 = `${fv(v)} · ${t("{pc}% of all", {pc: pa})}`, m1 = " · " + t("{pc}% of {name}", {name: src, pc: inSrc});
+    if (h >= 13) flab.push(`<text class="skf" data-xmax="${x1 - 4}" data-h="${h.toFixed(1)}" data-f="${esc(JSON.stringify([[m0, m1], [m0, ""], [`${fv(v)} · ${pa}%`, ""], [`${pa}%`, ""]]))}" x="${x0 + 6}" y="${(y0 + h / 2).toFixed(1)}" dominant-baseline="central"><tspan class="skm">${esc(m0)}</tspan><tspan class="skv">${esc(m1)}</tspan></text>`);
     return `<path class="skl" data-l="${i}" data-a="${esc(a)}" data-b="${esc(b)}" d="M${x0} ${y0.toFixed(1)} C${xm} ${y0.toFixed(1)} ${xm} ${y1.toFixed(1)} ${x1} ${y1.toFixed(1)} L${x1} ${(y1 + h).toFixed(1)} C${xm} ${(y1 + h).toFixed(1)} ${xm} ${(y0 + h).toFixed(1)} ${x0} ${(y0 + h).toFixed(1)} Z" fill="${color(i, a)}"${tipAttr(`${a} → ${b}`, `${fv(v)} · ${t("{pc}% of all", {pc: Math.round(v * 100 / tot)})} · ${t("{pc}% of {name}", {name: a, pc: Math.round(v * 100 / (cols[i].get(a) || v))})}`)}/>`; }).join("");
   const fill = C[1].map(([key, v]) => { const n = pos[1].get(key);
     return `<rect class="skp" data-p="${esc(key)}" x="${X[1] + nw}" y="${n.y.toFixed(1)}" width="${LW}" height="${n.h.toFixed(1)}" fill="${color(1, key)}"${tipAttr(key, `${fv(v)} · ${shr[1].get(key)}%`)}/><rect class="skn o" data-p="${esc(key)}" x="${X[1] + nw + LW}" y="${n.y.toFixed(1)}" width="${nw}" height="${n.h.toFixed(1)}" fill="${color(1, key)}"/>`; }).join("");
   const ly = ns => { let last = -Infinity; return ns.map(n => { const y = Math.max(n.y + n.h / 2 + 4, last + 13); last = y; return y; }); };
-  const nodes = C.map((c, i) => { const ns = c.map(([key]) => pos[i].get(key)), ys = ly(ns), lx = i === 0 ? X[0] - 6 : X[i] + nw + 6;
-    return c.map(([key, v], j) => { const n = ns[j], mid = n.y + n.h / 2, lead = Math.abs(ys[j] - 4 - mid) > 2 ? `<path class="sklead" d="M${i === 0 ? X[0] : X[i] + nw} ${mid.toFixed(1)} L${(i === 0 ? lx + 2 : lx - 2)} ${(ys[j] - 4).toFixed(1)}"/>` : "";
+  // 節の名前も画面で 11px より小さくしない（skBack が字の大きさに合わせて縦に並べ直し、入らなければ量を外し、名前を詰める。data-f・data-lo・data-hi）
+  const lim = [[-22, X[0] - 6], [X[1] + nw + 6, X[1] + nw + LW - 4], [X[2] + nw + 6, W - 2]];
+  const nodes = C.map((c, i) => { const ns = c.map(([key]) => pos[i].get(key)), ys = ly(ns), lx = i === 0 ? X[0] - 6 : X[i] + nw + 6, ex = i === 0 ? X[0] : X[i] + nw;
+    return c.map(([key, v], j) => { const n = ns[j], mid = n.y + n.h / 2, lead = Math.abs(ys[j] - 4 - mid) > 2 ? `<path class="sklead" d="M${ex} ${mid.toFixed(1)} L${(i === 0 ? lx + 2 : lx - 2)} ${(ys[j] - 4).toFixed(1)}"/>` : "";
+      const name = key.length > 22 ? key.slice(0, 21) + "…" : key, val = ` ${fv(v)} · ${shr[i].get(key)}%`;
       return `<rect class="skn" x="${X[i]}" y="${n.y.toFixed(1)}" width="${nw}" height="${n.h.toFixed(1)}" fill="${color(i, key)}"${tipAttr(key, `${fv(v)} · ${shr[i].get(key)}%`)}/>` + lead
-        + `<text class="skt${i ? " s" : ""}" x="${lx}" y="${ys[j].toFixed(1)}">${esc(key.length > 22 ? key.slice(0, 21) + "…" : key)} <tspan class="skv">${esc(`${fv(v)} · ${shr[i].get(key)}%`)}</tspan></text>`; }).join(""); }).join("");
+        + `<text class="skt${i ? " s" : ""}" data-c="${i}" data-mid="${mid.toFixed(1)}" data-ex="${ex}" data-lo="${lim[i][0]}" data-hi="${lim[i][1]}" data-f="${esc(JSON.stringify([[name, val], [name, ` ${shr[i].get(key)}%`], [name, ""]]))}" x="${lx}" y="${ys[j].toFixed(1)}"><tspan class="skm">${esc(name)}</tspan><tspan class="skv">${esc(val)}</tspan></text>`; }).join(""); }).join("");
   // 1 文：AI がしたことごとに、0 でないものを全部、全体に対する割合で（足して 100）
   const mname = {cost: t("estimated cost"), credits: t("Kiro credits"), tokens: t("tokens"), minutes: t("session time")}[k];
-  const parts = C[2].map(([key]) => t("{name} sessions {pc}%", {name: key, pc: shr[2].get(key)}));
+  const say1 = {[GHC]: t("reached GitHub"), [LOC]: t("local changes only"), [NOCH]: t("no changes"), [UNK]: t("not recorded")}; // 1 文の中の名前（英語は小文字で始める）
+  const parts = C[2].map(([key]) => t("{pc}% {name}", {name: say1[key] || key, pc: shr[2].get(key)}));
   const sy = C[2].every(([key]) => key === UNK) ? t("These agents don't record what their sessions changed, so it is not known what the amount led to")
     : t(man ? "Of {tot} {metric}, including pushes by hand: {parts}" : "Of {tot} {metric}: {parts}", {tot: fv(tot), metric: k === "credits" ? "" : mname, parts: parts.join(JA ? "、" : ", ")}).replace(/\s{2,}/g, " ").replace(/ ([,:])/g, "$1"); // credits は量の字に単位が入るので、名前を重ねない
   const mtabs = (ks.length > 1 ? `<div class="segc insk" role="group" aria-label="${esc(t("Metric"))}">${ks.map(x => `<button type="button" data-skk="${x}" aria-pressed="${x === k}">${esc(INS_SW_NAME()[x])}</button>`).join("")}</div>` : "")
     + `<div class="segc insk"><button type="button" data-skm aria-pressed="${man}" class="skman" title="${esc(t("For sessions where AI changed files, also count pushes made from this computer to the same project during the session or up to 10 minutes after it, by hand or otherwise. Pull requests made by hand can't be known without asking GitHub, so they are not counted"))}">${man ? "✓ " : ""}${esc(t("Include pushes by hand"))}</button></div>`;
-  const heads = [t("Agent"), t("Project"), t("Output type")], hx = [X[0] + nw / 2, X[1] + nw + LW / 2, X[2] + nw / 2];
+  const heads = [t("Agent"), t("Project"), t("Reached GitHub?")], hx = [X[0] + nw / 2, X[1] + nw + LW / 2, X[2] + nw / 2];
   // 狭い画面の一覧：列ごとに、色の印・名前・量・割合（図の文字の代わり。読み上げもこちらで）
   const list = `<div class="sklist">${C.map((c, i) => `<div class="skcol" role="group" aria-label="${esc(heads[i])}"><h6 class="iksh">${esc(heads[i])}</h6><ul>${c.map(([key, v]) => `<li><i style="background:${color(i, key)}"></i><span class="skn2">${esc(key)}</span><span class="iwv">${esc(fv(v))}</span><b>${shr[i].get(key)}%</b></li>`).join("")}</ul></div>`).join("")}</div>`;
-  return `<div class="inshead"><h4 class="ikgh skgh">${esc(t("From input to output"))}<span data-flag="heavy"></span></h4>${mtabs}</div>${say(sy)}<figure class="insfig isk"><svg viewBox="-24 -18 ${W + 24} ${H + 18}" role="img" aria-label="${esc(t("From input to output"))}">${heads.map((h, i) => `<text class="skh" x="${hx[i]}" y="-2">${esc(h)}</text>`).join("")}${paths}${fill}${nodes}${flab.join("")}</svg>${list}<p class="ifxs">${fx(t("Band width = the amount, written at the start of each band that has room, with its share of all and its share of the node it leaves. The right column says whether each session changed GitHub, from that session's own history (a tool call that ran and succeeded): Changed GitHub (a push, opening, merging or reviewing a pull request, or commenting on one or writing to an issue), Local changes only (changed files or committed, but nothing sent to GitHub) or No changes (only read, searched or talked). What later sessions did with a session's changes is not guessed. Include pushes by hand (on by default) also counts, for sessions where AI changed files, the pushes (from this computer's git reflog) made in the session's project during it or up to 10 minutes after it; pull requests and comments made by hand can't be known without asking GitHub. The six largest projects are shown, the rest as Other. Sessions count in the period they started in, so the total can differ from the Input panel"), "", "", `<span class="skcd">${esc(t("Band width is the amount"))}</span><span class="skcl">${esc(t("Each list adds up to 100%"))}</span>`)}${k === "minutes" ? INS_STIME() : ""}</p></figure>`;
+  return `<div class="inshead"><h4 class="ikgh skgh">${esc(t("From input to output"))}<span data-flag="heavy"></span></h4>${mtabs}</div>${say(sy)}<figure class="insfig isk"><svg viewBox="-24 -18 ${W + 24} ${H + 18}" data-bot="${H}" role="img" aria-label="${esc(t("From input to output"))}">${heads.map((h, i) => `<text class="skh" x="${hx[i]}" y="-2">${esc(h)}</text>`).join("")}${paths}${fill}${nodes}${flab.join("")}</svg>${list}<p class="ifxs">${fx(t("Band width = the amount, written at the start of each band that has room, with its share of all and its share of the node it leaves. The right column says how far each session's work reached, from that session's own history (a tool call that ran and succeeded): Reached GitHub (a push, opening, merging or reviewing a pull request, or commenting on one or writing to an issue), Local changes only (changed files or committed, but nothing sent to GitHub), No changes (only read, searched or talked) or Not recorded (the agent doesn't record which files it edited, and the session shows nothing else it changed). What later sessions did with a session's changes is not guessed. Include pushes by hand (on by default) also counts, for sessions where AI changed files, the pushes (from this computer's git reflog) made in the session's project during it or up to 10 minutes after it; pull requests and comments made by hand can't be known without asking GitHub. The six largest projects are shown, the rest as Other. Sessions count in the period they started in, so the total can differ from the Input panel"), "", "", `<span class="skcd">${esc(t("Band width is the amount"))}</span><span class="skcl">${esc(t("Each list adds up to 100%"))}</span>`)}${k === "minutes" ? INS_STIME() : ""}</p></figure>`;
 }
 /* 数の枠（statH）に、いつもの範囲との不等式を添える。k は MET の指標名（なければ添えない） */
 // 大きく外れた量は、値を中立の色にして札を添える（insOdd）。verd は評価の文（insVerdict）の色が付く数字で、印を重ねない
@@ -841,7 +875,7 @@ function insWork(){
   const longest = Math.max(0, ...w.focus.map(b => b.min)), H = limitHits(ws, we), NL = unrecorded(ws, we, "limits"), C = compactionsOf(ws, we), NC = unrecorded(ws, we, "compactions"), B = bigOf(ws, we);
   const S = [
     insStat(t("Prompts with corrections or interruptions"), w.fixRate == null ? "—" : `${w.fixRate}<small>%</small>`, fx(`${t("corrected")} ÷ ${commas(w.prompts)} ${t("prompts")}`), "fix", w.fixRate ? "fix" : "", "fix"),
-    NL ? norecStat(esc(t("Usage limit hits")), NL, "limits") : insStat(t("Usage limit hits"), `${H.length}`, H.length ? esc(H.slice(-3).map(h => h.r ? t("{time} (resets {r})", {time: `${md(h.t)} ${hm(h.t)}`, r: h.r}) : `${md(h.t)} ${hm(h.t)}`).join(TSEP())) : "", "limits", H.length ? "limits" : "", "limits"),
+    NL ? norecStat(esc(t("Usage limit hits")), NL, "limits") : insStat(t("Usage limit hits"), `${H.length}`, H.length ? esc(H.slice(-3).map(h => limitAt(h)).join(TSEP())) : "", "limits", H.length ? "limits" : "", "limits"),
     NC ? norecStat(esc(t("Compactions")), NC, "compactions") : insStat(t("Compactions"), `${C.length}`, C.length ? esc(t("In {sessions}", {sessions: plural(new Set(C.map(c => c.s.id)).size, "session")})) : "", "compactions", C.length ? "compactions" : ""),
     insStat(t("Oversized prompts"), `${B.n}`, fx(`≥ ${commas(BIG_PROMPT)} ${t("characters")}${B.n ? `; ${t("max")} ${commas(B.max)}` : ""}`), "bigPrompts", B.n ? "bigPrompts" : "", "bigPrompts"),
     insStat(t("Focus blocks (60+ min)"), `${w.focus.length}`, longest ? esc(t("Longest {dur}", {dur: dur(longest)})) : "", "focus", w.focus.length ? "focus" : "", "focus"),

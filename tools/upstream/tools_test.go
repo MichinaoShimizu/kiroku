@@ -119,22 +119,22 @@ func TestToolsTable(t *testing.T) {
 	}
 }
 
-// 今のワークフローから、どの道具の版も読める。docs/upstream/agents.md に道具の表があれば、その Pinned はワークフローと同じ
+// 今のワークフロー（Go は go.mod）から、どの道具の版も読める。docs/upstream/agents.md に道具の表があれば、その Pinned はワークフローと同じ
 // （版を手で上げたら、表の Pinned も直す。直さないと、週 1 回の実行が版の変化として issue を立てる）。
 func TestPinnedInRepo(t *testing.T) {
-	var texts []string
-	for _, w := range workflows {
-		b, err := os.ReadFile(filepath.Join("..", "..", w))
-		if err != nil {
-			t.Fatal(err)
-		}
-		texts = append(texts, string(b))
-	}
 	doc, err := os.ReadFile(filepath.Join("..", "..", out))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range tools() {
+		var texts []string
+		for _, f := range x.pinFiles() {
+			b, err := os.ReadFile(filepath.Join("..", "..", f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			texts = append(texts, string(b))
+		}
 		p, err := pinnedVersions(x, texts)
 		if err != nil {
 			t.Error(err)
@@ -143,8 +143,41 @@ func TestPinnedInRepo(t *testing.T) {
 		prefix := "| " + x.name + " | "
 		for _, line := range strings.Split(string(doc), "\n") {
 			if strings.HasPrefix(line, prefix) && !strings.HasPrefix(line, prefix+strings.Join(p, ", ")+" | ") {
-				t.Errorf("%s: %s says %q, the workflows pin %s", x.name, out, line, strings.Join(p, ", "))
+				t.Errorf("%s: %s says %q, %v pin %s", x.name, out, line, x.pinFiles(), strings.Join(p, ", "))
 			}
+		}
+	}
+}
+
+// Go の固定した版は go.mod の toolchain 行から読む（go 行は読まない）。ほかの道具はワークフローから読む
+func TestGoToolchainPin(t *testing.T) {
+	g := toolNamed(t, "Go")
+	if f := g.pinFiles(); len(f) != 1 || f[0] != "go.mod" {
+		t.Fatalf("Go reads its pin from %v", f)
+	}
+	if v, err := pinnedVersions(g, []string{"module example.com/m\n\ngo 1.26.0\n\ntoolchain go1.26.12\n"}); err != nil || strings.Join(v, ",") != "1.26.12" {
+		t.Errorf("got %v, %v", v, err)
+	}
+	for _, text := range []string{"module example.com/m\n\ngo 1.26.0\n", "toolchain go1.26.12-x\n", "toolchain go1.26.12 | [x](https://e.x)\n"} {
+		if got, err := pinnedVersions(g, []string{text}); err == nil {
+			t.Errorf("from %q = %v, want an error", text, got)
+		}
+	}
+	for _, x := range tools() {
+		if x.name != "Go" && strings.Join(x.pinFiles(), ",") != strings.Join(workflows, ",") {
+			t.Errorf("%s reads %v", x.name, x.pinFiles())
+		}
+	}
+}
+
+func TestGoVersion(t *testing.T) {
+	if v, err := goVersion([]byte(`[{"version":"go1.28rc1","stable":false},{"version":"go1.27.5","stable":true},{"version":"go1.26.12","stable":true}]`)); err != nil || v != "1.27.5" {
+		t.Fatalf("got %q, %v", v, err)
+	}
+	// ネットワークからの文字は、版の形でなければ書かない
+	for _, bad := range []string{`[{"version":"go1.27.5 | x","stable":true}]`, `[{"version":"go1.28rc1","stable":false}]`, `[]`, `{}`, `not json`} {
+		if _, err := goVersion([]byte(bad)); err == nil {
+			t.Errorf("%s: want an error", bad)
 		}
 	}
 }

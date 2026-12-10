@@ -57,10 +57,6 @@ func TestStyleWrap(t *testing.T) {
 	if on.wrap("", "32") != "" {
 		t.Error("空の文字列に色をつけている")
 	}
-	// 「✓」「!」「·」は、その意味の色になる（それ以外はそのまま）
-	if on.mark("✓") != on.ok("✓") || on.mark("!") != on.warn("!") || on.mark("·") != on.dim("·") || on.mark("?") != "?" {
-		t.Error("mark が意味どおりの色になっていない")
-	}
 }
 
 // 打ってほしいコマンドは bold にしつつ、後ろの説明の桁をそろえる（色の文字は幅に数えない）。

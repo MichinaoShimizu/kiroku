@@ -46,6 +46,12 @@ type claudeOrigins struct {
 	adopt map[string]map[string]string // 同じ会話の最初に数えるファイル（Unit.Key）ごとの、あとのファイルのサブエージェントと、そのあとのファイル（Units が作る）
 	seed  maphash.Seed                 // 行の印のハッシュの種（プロセスごとに変わる）
 	init  sync.Once
+
+	// CodeEdits（/edits）だけが使う。押すたびに読むので、シンボリックリンクをたどらず（noLinks）、
+	// 読むバイト数の合計を budget までにする（limited のとき。使い切ったら、残りの元の会話はないものとして数える）
+	noLinks bool
+	limited bool
+	budget  int64
 }
 
 // originSet は、元の会話のファイル 1 つにある、元の会話自身の行の印（ハッシュ）。読むのは 1 回だけ。
@@ -204,7 +210,21 @@ var originFields = []string{"uuid", "type", "subtype", "isCompactSummary", "requ
 func (o *claudeOrigins) readKeys(path, id string) (map[uint64]struct{}, map[uint64]struct{}) {
 	originReads.Add(1)
 	keys, compact := map[uint64]struct{}{}, map[uint64]struct{}{}
-	f, err := core.OpenRegular(path)
+	limit := maxOriginBytes
+	o.mu.Lock()
+	noLinks := o.noLinks
+	if o.limited {
+		limit = min(limit, o.budget)
+	}
+	o.mu.Unlock()
+	if limit <= 0 {
+		return keys, compact
+	}
+	open := core.OpenRegular
+	if noLinks {
+		open = core.OpenRegularNoLink
+	}
+	f, err := open(path)
 	if err != nil {
 		return keys, compact
 	}
@@ -218,7 +238,15 @@ func (o *claudeOrigins) readKeys(path, id string) (map[uint64]struct{}, map[uint
 		defer d.Close()
 		src = d
 	}
-	r := bufio.NewReaderSize(io.LimitReader(src, maxOriginBytes), 1<<16)
+	lr := &io.LimitedReader{R: src, N: limit}
+	defer func() {
+		o.mu.Lock()
+		if o.limited {
+			o.budget -= limit - lr.N // 読んだ分（.zst はほどいたあと）
+		}
+		o.mu.Unlock()
+	}()
+	r := bufio.NewReaderSize(lr, 1<<16)
 	for len(keys) < maxOriginKeys {
 		line, long, err := core.ReadLine(r, core.MaxLine)
 		if !long {

@@ -35,6 +35,97 @@ Template for a new section:
 - <aspects to weigh more>
 ```
 
+## 2026-12-10 — full at 94b59e9 (v5.3.0 + 16 commits)
+
+A full run after v5.3.0 and #583–#603 (16 commits: `kiroku serve --prs` and its Pull requests page, the serve disk cache, Code changes under each prompt, PR and GitHub actions by AI in every agent, Codex per-response models, credit-balance limits, Kiro Crew reset times, the long-conversation rule). Upstream issue #593 was open, so data was included. A ran as `hostile-tester`, B as `user-tester`, C, D, E, G and H/I as general-purpose agents, F with `/report-eval check` (2 runs per report), J myself. Every finding counted as certain was confirmed by reading the code, the upstream source or the agent's reproduction. The fixes were made by four agents in parallel worktrees (security and cache, history reading, view and wording, tests and supply) and merged on one PR, as before.
+
+### Gates
+| Check | Result |
+|---|---|
+| tools/check.sh | pass (before and after the fixes) |
+| e2e and XSS | pass (before and after) |
+| go test -count=3 (order and time) | pass. G also ran `-shuffle=on -count=2` under `TZ=Pacific/Kiritimati`, `-cpu 1,4` under `TZ=Pacific/Pago_Pago` and `-race` under `TZ=America/St_Johns`: `-race` found a data race in `internal/cli` tests (G-1, about 1 in 30; fixed) |
+| main CI, last 20 runs | 0 failures (CI, CodeQL, Fuzz, Scorecard, Demo, Upstream, Prices) |
+| Fuzz | last 5 runs pass; no new inputs under `testdata/fuzz/` |
+| govulncheck | clean on go1.26.11 and on go1.26.12. Go 1.26.12 (2026-12-08) has net/http (HTTP/2, used by `kiroku update`) and mime fixes the database doesn't list yet; the toolchain was raised to it (H-1). OSV over all 26 modules, stdlib and pinned tools: 0 advisories (the GHSA REST endpoint returned 403 from this session) |
+| Reproducible build of v5.3.0 | matches (linux/amd64) |
+| Coverage by package | archive 85.5% (+4.9), cli 88.5% (+0.2), core 80.2% (−4.5: `codeedit.go` and the new `Session` accessors had no tests; covered by this PR), gitlog 94.6% (+1.2), report 89.3% (0), source 94.3% (−0.8), web 91.9% (0); tools/upstream 51.4% (+17.5) |
+| Benchmark, BenchmarkLarge (vs bceb628, n=6, idle) | no significant change in time: read 759 → 813 ms (p=0.09), aggregate 347 → 353 ms (p=0.82), render 230 → 227 ms (p=0.70). read memory +1.0% and allocations +0.5% (p=0.002, the new PR and edit fields). New: disk (start from the serve cache) 132 ms / 244 MiB |
+| Stale PRs, issues, Dependabot | #588 (Session history and PR triage pages, maintainer's, no activity since 11-27); Dependabot #596 (modernc.org/sqlite 1.64.0) and #597 (playwright 1.65.2), green and safe to merge per I; issue #593 (upstream) |
+
+### Findings
+| Aspect | Certain | Suspected | Needs a decision | Not worth fixing | Fixed in |
+|---|---|---|---|---|---|
+| A. security | 3 | 0 | 3 | 0 | this PR (F1 `/edits` total cap, F3 control characters from the cache file, F6 SECURITY.md; F2 by decision); F4 tag creation and F5 `?key=` stay open |
+| B. ux | 6 | 0 | 5 | 0 | this PR (M1, M2, M4, L3–L5; M3 and L1 by decision); L6, L7 open |
+| C. i18n | 7 | 1 | 4 | 0 | this PR (all; item 10 open) |
+| D. docs | 13 | 1 | 0 | 0 | this PR |
+| E. data | 4 | 3 | 0 | 1 (regional prices, now documented) | this PR (F1–F4, F7, F8); F5 open |
+| F. prompts | 1 | 0 | 0 | 0 | this PR (session review names the PR it created) |
+| G. code | 11 | 1 | 0 | 0 | this PR; G-10 open |
+| H/I. arch, supply | 2 | 1 | 4 | 0 | this PR (H-1 Go 1.26.12, I-2 syft and GoReleaser, H-5 and H-6 by decision); I-1 and I-3 open |
+| J. perf | 0 | 0 | 0 | 0 | — |
+
+Duplicates merged: README outputs and Sankey text (C 1–3, D 1–4), `/prs` missing from SECURITY.md's key list (A F6, D 9, H-2), development.md layout (D 10, H-3), `KIROKU_CACHE_DIR` in compatibility.md (D 11, H-4), Long conversations wording (B L2, C 12), "Changed GitHub" (B L1, C 4), the disk cache folder (A F2, H-5, H-6), tag creation (A F4, I-1).
+
+Decisions (maintainer, 2026-12-10): credit-balance limit hits get their own label ("Credit balance ran out (add credits)") and no reset advice; "Reached GitHub" / GitHub に反映 with the column "Reached GitHub?" / GitHub まで, "PRs opened" / PR 作成 everywhere, and the clearer Long conversations sentence; the serve disk cache stays on by default with the reason recorded (Decision Log 17), `KIROKU_CACHE_DIR` gets a `kiroku` subfolder and a linked cache folder is refused; Go is raised to 1.26.12 now.
+
+Fixed in this PR:
+- A: `/edits` answers at most about 8 MiB (counted while reading, with JSON escaping) and cuts file names at 1024 characters; a crafted history had built a 288 MB answer and 1.1 GB of memory. Cache errors (gob quotes names from the file) go through `termMsg`. SECURITY.md lists `/prs` among the endpoints that need the key, describes the `gh` query, environment and kept fields exactly, and its longest items are split.
+- Cache: a `kiroku` folder inside `KIROKU_CACHE_DIR` (an old `serve-cache` there is read once and removed); a linked cache folder is not used; one line says why the cache is off; shards of sources not read this run are not decoded.
+- E: Codex MCP calls skipped by approval (six fixed texts) or failed (`mcp_tool_call_end` Err or `isError`) are not PR actions; Code changes leaves out a fork's copied lines (Claude Code and Codex); Kiro CLI SQLite errors are no longer "not found"; `gh api` PR creates and merges, `env`/`time`/`command` prefixes and git global options are recognised; the Codex context window follows the response's model; Kiro Crew's alternation placeholder rows are not replies; `PatchDiff` context lines that look like headers; a no-op Edit; sources.md notes for Kiro CLI 3.7–3.10, Kiro IDE 1.7.2 and Crew 0.14.2; regional Bedrock and Vertex prices documented.
+- B/C/D: PR page "Needs a fix" whenever a stage needs one, and the status names the conflict; no sideways scroll at 390 px in serve; Sankey labels at least 11 px; V reaches the PR page and ← → T W M do nothing there; search counts announced; the "/" hint hides while typing; README, guide and Japanese terms (プッシュ, ブラウザー, 回のマージ, 件のレビュー, spaced time spans); "Not recorded" explained; which agents record AI commits; Summary screenshots retaken.
+- F: the session review asks to name a PR it created with its URL. `/report-eval`, 2 runs each: day 2/2 (unchanged prompt); session 0/2 → 2/2 (`pull/77` was missing in both runs before); prompt 1,328 → 1,342 tokens, writer tokens about 71K either way. The readability grader was not run.
+- G: the `time.Local` race (TestMain sets it once; TestServeLive waits for closed connections); `exec sleep` in the fake gh (3.3 s → 0.3 s); tests for the disk cache memo round trip, save throttling and removal during a write, `restoreEmpty`, `cacheDir`, `codexNewer`, origin eviction, `codeedit.go` and `ResultFailed`; unused `prTag`, `style.mark`, `githubVersion` removed; "Only the first edits are shown" once.
+- H/I: Go 1.26.12, syft 1.57.2, GoReleaser 2.20.5; tools/upstream also reports the Go toolchain (go.mod against go.dev); development.md lists `prs.go` and `prs.js`.
+
+`/pre-pr` on the fixes: `hostile-tester` found no cross-user read, command or script injection. Its five low findings were all in new code, and all are fixed with tests:
+- `/edits` re-read fork origin files on every click (now at most 64 MiB per request)
+- a Codex fork without a marker buffered the whole file (now only edit lines are kept)
+- origin files were read through symbolic links (now regular files only, and SECURITY.md says it reads them)
+- `--no-cache` deleted through a linked `kiroku` folder, and a linked legacy `serve-cache` was read
+- a misleading save error for a legacy folder, and the cache path printed without `termMsg`
+
+It also added an owner check: on Unix, the cache file and folder must be the user's own.
+
+`user-tester` found that this PR's 11 px minimum had hidden every Sankey band label (a regression). Labels now fall back to shorter forms (7 of 12 shown at 1440, against 11 at 8 px before), and node names and headings are 11 px too. It also found:
+- credit hits still called "the usage limit" on the calendar mark, with nested parentheses in Session Metrics and two different joins in Worth a look
+- the reset sentence used for weeks with both kinds of hit
+- an English Long conversations threshold that read like a cap
+- search status left after Esc
+- a larger Code changes button
+
+All are fixed with tests.
+
+### Open items
+Resolved from 2026-11-25: whether KAS `messages.jsonl` has `usage_summary` (still not directly confirmed, but Crew reaches KAS through `kiro-cli acp --agent-engine v3` and its turn frames carry the same fields; kept as E5-KAS below); `acp_session_id` of subagents sharing a runtime (each opens its own ACP session: no change needed); the phone chip-row hint (confirmed working); smoke.mjs `pause()` waits (G listed the ones that can wait on a condition, below); GPT-5.6 Sol price (#598).
+
+Still open:
+- I-1 (was I7): the `secure-tags` ruleset has no `creation` rule, so anyone with write access could tag a commit off main and get a release with provenance. A Settings change; decides: maintainer
+- A F5: a correct `?key=` is refused but the key is not rotated, so a key in an old browser history stays valid. Fix: rotate or warn in the terminal. Due: next security run
+- E F5: Codex 0.175 guardian reviews may be priced as the parent's model (`GuardianResponseAttribution.model`), not codex-auto-review; sources.md still says codex-auto-review only. Due: next data run
+- E: KAS `usage_summary` (closed source); Kiro CLI `/compact <instructions>`, recaps and 3.7 automatic compaction records; Kiro IDE 1.7.2 compaction card; Claude Code 2.1.339 "first message after a pause sent twice" (whether the transcript duplicates the prompt); `docs/upstream/agents.md` agent rows (tools/upstream couldn't reach api.github.com from this session; the weekly Upstream run will refresh them, and #593 stays open until then). Due: next data run
+- `core.PatchLines` (edit.go) has the same header-like-context bug fixed in `PatchDiff`, but its test expects an indented header after a context line to count; decide which is right. Due: next code run
+- smoke.mjs fails on origin/main too when the dummy data is built for 2026-12-10 instead of CI's fixed `KIROKU_FAKE_NOW`: at 1440 px the partial-period estimate of the cost tile wraps below the value ("途中の期間の推定は、今までの値と同じ行に並ぶ"). CI never sees it because it fixes the date. Check whether the tile is too narrow for that estimate or the check is too strict; also run smoke.mjs on a few dates. Due: next code or ux run
+- CI's fonts differ from a local run: the view asks for Roboto, Inter and others and gets DejaVu Sans on the Ubuntu runner. A Sankey fit check passed locally and failed in CI (fixed on this PR; reproduce with a fontconfig file that rejects Inter and JetBrains Mono). Consider running e2e locally with that fontconfig in `tools/check.sh --e2e`. Due: next code run
+- G-10: the disk cache key uses TZ, zone abbreviation and offset, so two zones that share both now (Denver and Phoenix in winter) reuse each other's cache. Due: next code run
+- G (carried): about 40 `pause()` waits in smoke.mjs can wait on a condition (`#md` open, `#rd` text, `#mode` pressed, `body.dataset.view`, `#calfold`, `[data-skm]`); the negative checks need a render counter. Due: next code run
+- B L6 (PR page cards at 1000 px are half empty), L7 (view switches add no browser history entry); C 10 (PR page and Code changes wording); decides: maintainer
+- From `/pre-pr`: credit hits use the hourglass icon of a limit that resets; the Japanese "Copy as Markdown" keeps English event lines (as the review prompt does); five thin Sankey bands have no label at 1440. Decides: maintainer
+- GoReleaser 2.20.6 (released today) and Go 1.27 (a new minor version): next supply run
+- Carried unchanged: E5 Claude Code resumed cost-state, E7 known approximations, the reports grader items, the Go-side native metric labels, I-3 required checks (decided 2026-11-25)
+
+### Loop
+| Run | Findings (certain) | Fixed | Median days to fix | Open items | Overdue | Previous items resolved |
+|---|---|---|---|---|---|---|
+| 2026-12-10 full | 47 (+14 in /pre-pr) | 47 (+14) | 0 (same day; PR open) | 10 groups | 0 | 5 of 8 |
+| 2026-11-25 full (check, then fixed) | 56 (+25 in /pre-pr) | 56 (+25) | 0 (same day; PR open) | 4 groups | 0 (Sol price due 12-01) | 2 of 14 (+1 partly) |
+
+### Next time
+- G (11) and D (13) had the most certain findings, both from features merged without tests or doc updates (#586–#594): `/pre-pr` should catch untested branches and README drift on feature PRs
+- data when the weekly Upstream run refreshes `docs/upstream/agents.md` (close #593), and for KAS if its transcripts become readable
+- security: the tag ruleset (maintainer) and `?key=` rotation
+
 ## 2026-11-25 — full, check only, at dfd6832 (v5.2.2 + 3 commits)
 
 A full run with `check` (find and record, fix nothing) after v5.1.1 → v5.2.2 and #578–#580 (12 commits: Summary and calendar redesign, Input bars stacked by agent, Cost and output over time, Fable and Mythos in light-work, Codex usage-limit reset, faster Git reloads in serve, update through `gh` with provenance). A ran as `hostile-tester`, B as `user-tester`, C, D, E, G and H/I as general-purpose agents; J myself. F was not run: since 2026-11-22 the prompts changed only in the light-work line (Fable and Mythos, consistent across HELP, guide and both prompts per C) and the session Markdown header. Each finding below that is marked certain was confirmed by reading the code or rerunning the agent's reproduction; nothing was fixed, so every certain finding is also an open item.

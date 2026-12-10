@@ -99,10 +99,10 @@ jobs:
       # GoReleaser が SBOM を作るのに使う syft を入れる（版を固定する。上げるときはここを書き換える）
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          syft-version: v1.54.1
+          syft-version: v1.57.2
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.18.3 # 版を固定する（Dependabot は追わないので、上げるときはここを書き換える）
+          version: v2.20.5 # 版を固定する（Dependabot は追わないので、上げるときはここを書き換える）
           args: release --snapshot --clean
       # リリースノートを抜き出す仕組みが壊れていないか（いちばん上の節で試す。Unreleased か、タグを打つ直前の版）
       - run: sh tools/release-notes.sh "$(grep -m1 '^## ' CHANGELOG.md | cut -d' ' -f2)"

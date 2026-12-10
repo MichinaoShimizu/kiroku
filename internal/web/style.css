@@ -46,6 +46,7 @@ header{position:sticky;top:0;z-index:15;background:var(--bg);border-bottom:1px s
 .brand{display:flex;align-items:center;gap:10px;margin-right:auto;min-width:0}
 .brand{flex-wrap:wrap;row-gap:1px}.tagline{flex-basis:100%;margin:0;font:var(--fs-2xs)/1.3 var(--sans);color:var(--ink-3);white-space:nowrap} /* ロゴの下に、kiroku が何かを 1 行で（小さく。とても狭い画面では出さない） */
 @media (max-width:374px){.tagline{display:none}}
+@media (max-width:419px){.brand:has(.live:not([hidden])) .tagline{display:none}} /* kiroku serve の自動更新の点が並ぶスマホでも出さない（ロゴの行が広がり、一言が検索のボタンを画面の外へ押し出した） */
 .home{display:flex;align-items:center;gap:10px;flex:none;color:inherit;text-decoration:none;border-radius:8px} /* ロゴと名前は最初の画面へのリンク */
 .mark{width:28px;height:28px;flex:none}
 .word{font:700 var(--fs-xl)/1 var(--sans);letter-spacing:-.01em;margin:0} /* h1。見た目は文字のまま */
@@ -73,7 +74,7 @@ main[hidden]{display:none}
 .search input{width:282px;height:32px;border-radius:9px;border:1px solid var(--rule-2);background:var(--surface);padding:0 30px 0 32px;font-size:var(--fs-sm);transition:border-color .2s,width .3s var(--ease)}
 .search input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in oklab,var(--acc) 22%,transparent);width:310px}
 .search svg{position:absolute;left:10px;top:8px;color:var(--ink-3);pointer-events:none}
-.search kbd{position:absolute;right:8px;top:7px}
+.search kbd{position:absolute;right:8px;top:7px}.search input:not(:placeholder-shown)+kbd{display:none} /* 打ち始めたら「/」の印は消す（文字と重ならないように） */
 kbd{font:var(--fs-xs)/1 var(--mono);padding:3px 5px;border-radius:5px;border:1px solid var(--rule-2);color:var(--ink-3);background:var(--surface)}
 
 /* ── week strip ─────────────────────────────────────────── */
@@ -570,7 +571,7 @@ body.open .drawer{opacity:1;visibility:visible;pointer-events:auto;transform:tra
 .drawer .eyebrow{font-size:var(--fs-xs)}
 .drawer h2{font-size:var(--fs-2xl);margin:14px 0 6px} /* 上の行の右に戻る・閉じるが重なるので、題名はその下から */
 .drawer h3{font-size:var(--fs-lg);font-weight:700;color:var(--ink);margin:30px 0 12px}
-.drawer .flowhd{display:flex;align-items:center;gap:6px;margin:30px 0 12px}.drawer .flowhd>h3{margin:0}.drawer .flowhd .fcopy{height:28px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs)}.drawer .flowhd .fcopy .ic{width:13px;height:13px} /* 会話全体のコピーは、流れの見出しの横 */
+.drawer .flowhd{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:30px 0 12px}.drawer .flowhd>h3{margin:0}.drawer .flowhd .fcopy,.drawer .flowhd .fcode{height:28px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs)}.drawer .flowhd .fcopy .ic,.drawer .flowhd .fcode .ic{width:13px;height:13px} /* 会話全体のコピーと「Code changes」は、流れの見出しの横（「Full screen」と同じ大きさ） */
 .drawer h3::after{background:var(--rule-2)}
 .drawer .meta span,.drawer .chips span{font-size:var(--fs-sm);padding:2px 10px}
 .drawer .chips span.mono{font-size:var(--fs-sm)}
@@ -658,9 +659,6 @@ body[data-view="prs"] .wk .nav,body[data-view="prs"] .wk .nav .view-controls{mar
 .prsl{display:flex;align-items:center;gap:6px;max-width:100%;padding:0;font-size:var(--fs-xs);line-height:1.6;color:var(--ink-2);text-align:left;text-decoration:underline;text-decoration-color:var(--rule-2);text-underline-offset:2px}.prsl:hover{color:var(--ink)}
 .prsl+.prsl{margin-top:6px}.prsl{align-items:flex-start}.prsl .agm{margin-top:2px}.prsl span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .prmore{display:block;margin-top:6px;font-size:var(--fs-xs);color:var(--ink-3)}
-.prst .prtag{display:inline-block;margin:0 4px 4px 0}
-.prtag{font-size:var(--fs-xs);line-height:20px;padding:0 8px;border-radius:6px;border:1px solid var(--rule-2);color:var(--ink-2);white-space:nowrap}
-.prtag.warn{border-color:var(--warn);color:var(--warn);font-weight:600}.prtag.good{border-color:var(--acc);color:var(--acc-ink)}
 .prnone{color:var(--ink-3)}
 .prup{color:var(--ink-2);font-variant-numeric:tabular-nums}.prup span{white-space:nowrap}
 .pract .prcp{display:flex;width:100%;height:auto;min-height:30px;padding:5px 10px;white-space:normal;text-align:left;line-height:1.35}.pract .prcp+.prcp{margin-top:6px}.pract .prcp .ic{flex:none}
@@ -697,11 +695,9 @@ body[data-view="prs"] .wk .nav,body[data-view="prs"] .wk .nav .view-controls{mar
   .prtable td{display:block;border:0;padding:0}.prtable tbody tr:hover td{background:none}
   .prtable td.prrepo,.prtable td.prwhat,.prtable td.prses,.prtable td.pract{grid-column:1/-1}
   .prtable td.prses::before,.prtable td.prst::before,.prtable td.prup::before,.prtable td.pract::before{content:attr(data-l);display:block;margin-bottom:2px;font-size:var(--fs-2xs);color:var(--ink-3)}
-  .prst .prtag{margin-bottom:0}
   .prtable td.pract{padding-top:10px;border-top:1px solid var(--rule-2)}
 }
 @media (max-width:480px){.prtable tr{grid-template-columns:repeat(2,minmax(0,1fr))}.prtable td.prst{grid-column:1/-1}} /* 段の名前が重ならないよう、状況は 1 行ぶん */
-.prst .prtag:last-of-type{margin-right:0}
 /* 数字の内訳（metric.js） */
 dialog.mdlg h2{margin-bottom:2px}
 .mbig{font:700 var(--fs-3xl)/1.2 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-bottom:4px}
@@ -1267,11 +1263,11 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 /* サンキー（どこへ流れたか） */
 .isk svg{overflow:visible}.isk .skl{opacity:.38}.isk .skl:hover{opacity:.6}.isk .skp{opacity:.46}.isk .skp:hover{opacity:.6} /* プロジェクトの列の、2 本の節の間の帯（ほかの帯より少し濃く） */
 .isk .skn{stroke:none}
-.isk .skt{font-size:11px;fill:var(--ink-2);text-anchor:end;font-family:var(--sans)}.isk .skf{font-size:11px;fill:var(--ink-2);font-family:var(--sans);font-variant-numeric:tabular-nums;pointer-events:none} /* 帯の根元の量と割合（触れたときの吹き出しは帯の側に） */.isk .skt.s{text-anchor:start}.isk .skv{fill:var(--ink-3);font-variant-numeric:tabular-nums}
-.isk .skh{font-size:11px;fill:var(--ink-3);text-anchor:middle;font-weight:600;font-family:var(--sans)}
+.isk .skt{font-size:max(11px,calc(11px * var(--k,1)));fill:var(--ink-2);text-anchor:end;font-family:var(--sans)}.isk .skf{font-size:max(11px,calc(11px * var(--k,1)));fill:var(--ink-2);font-family:var(--sans);font-variant-numeric:tabular-nums;pointer-events:none} /* 帯の根元の量と割合（触れたときの吹き出しは帯の側に） */.isk .skt.s{text-anchor:start}.isk .skv{fill:var(--ink-3);font-variant-numeric:tabular-nums}
+.isk .skh{font-size:max(11px,calc(11px * var(--k,1)));fill:var(--ink-3);text-anchor:middle;font-weight:600;font-family:var(--sans)}
 .tspk .sxl.nodat{display:none} /* 記録のない最初の期間の名前は出さない（縦軸の 0 と重ならないように） */
 .isk .skbg{fill:var(--s-lowest);pointer-events:none}.isk .sklead{fill:none;stroke:var(--ink-3);stroke-width:1}
-.iwtf .ixl,.isk .skt{font-size:11px}
+.iwtf .ixl{font-size:11px}
 /* カードは石積みに並べる（insPack が各カードの高さを --rs に入れる。1px の行をその数だけ使う）。行ごとに高さをそろえないので、低いカードの中が空かない */
 .insrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));grid-auto-rows:1px;grid-auto-flow:row dense;column-gap:16px;row-gap:0;align-items:start}
 .insrow>*{grid-row-end:span var(--rs,300)}
@@ -1363,7 +1359,7 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 @media (min-width:1300px){.isflow.two{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}.isflow.two .inscol.iskw{display:flex;flex-direction:column}.isflow.two .iskw .insfig.isk{flex:1;display:flex;flex-direction:column}.isflow.two .iskw .insfig.isk>svg{margin-block:auto}} /* 隣の推移の図に合わせて高くなったカードで、図を上下の真ん中に（下にだけ空きが出ないように） */ /* 広い画面では、流れ（サンキー）の右に費用と産出の推移。狭ければ下に積む */
 .iskw .skgh{padding:0;margin:0}.iskw .skgh::before{background:linear-gradient(var(--in),var(--out))} /* 投入から出力へ：パネルの見出しと同じ大きさで、左の線は投入の青から出力の紫へ */
 .iskw .skgh{flex-wrap:nowrap} /* 狭い画面で名前が折り返しても、左の線と「ƒx」を名前の横に（名前だけの行や、「ƒx」だけの行を作らない） */
-@container (max-width:900px){.iskw .isk .skt,.iskw .isk .skh{font-size:14px}}
+@container (max-width:900px){.iskw .isk .skt,.iskw .isk .skh{font-size:max(14px,calc(11px * var(--k,1)))}}
 /* 作業のしかた：12 の指標は、細いタイルの 3 列ではなく、出力のカードと同じ 1 行 1 指標の一覧に（名前は左、値は右、評価の文はその下）。
    124px の幅のタイルでは名前が 3〜4 行に折れ、段の高さがいちばん高いタイルにそろって、カードの中が空く */
 .iwork .istats{grid-template-columns:minmax(0,1fr);gap:0}

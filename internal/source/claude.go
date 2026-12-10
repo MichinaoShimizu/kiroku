@@ -622,7 +622,7 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			apiErr, _ := e["isApiErrorMessage"].(bool)
 			made := apiErr || core.Str(msg["model"]) == "<synthetic>"
 			if text := core.TextOf(msg["content"]); made && core.IsLimitError(text) {
-				s.Limit(t, core.LimitReset(text)) // 解除の時刻（"resets 3:45pm"）があれば、書いてあるとおりに残す
+				s.LimitError(t, text) // 解除の時刻（"resets 3:45pm"）があれば、書いてあるとおりに残す。クレジットが尽きたものは、そうと分かるように
 			}
 			// 人に返した文（思考やツール呼び出しは入らない）。1 つの応答が何行かに分かれるので、メッセージ ID でつなぐ。
 			// Claude Code が作ったエラーの発言は、エージェントの応答ではないので入れない

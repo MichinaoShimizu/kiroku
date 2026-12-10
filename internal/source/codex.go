@@ -95,9 +95,105 @@ type codexFile struct {
 	events                []core.Event
 	windows               map[string]float64 // モデルごとの model_context_window（いちばん大きい値）
 	skip                  codexSkip
-	startOrdinal          float64 // skip が codexSkipOrdinal のとき、自分の最初の行の ordinal
-	reviewer              bool    // レビュー用のサブエージェント（session_meta.source.subagent が "review"）
-	copiedMeta            bool    // ほかのスレッドの session_meta（写した親のもの）があった
+	startOrdinal          float64    // skip が codexSkipOrdinal のとき、自分の最初の行の ordinal
+	reviewer              bool       // レビュー用のサブエージェント（session_meta.source.subagent が "review"）
+	copiedMeta            bool       // ほかのスレッドの session_meta（写した親のもの）があった
+	copied                []core.Obj // codexSkipMarker で、印を待っているあいだの行（印があれば捨てる）
+	first                 core.Obj   // 印を待っているあいだの、時刻のある最初の行（codexSameWrite。keep で copied に置かなくても）
+	// keep は、印を待つあいだ copied に置く行（nil ならすべて）。CodeEdits は使う行だけを置き、印のない大きなフォークで
+	// ファイル全体をメモリに置かない。
+	keep func(core.Obj) bool
+}
+
+// meta は session_meta の行を読む。最初のものがこのスレッドのもので、2 つめからは写した親のもの。最初のものなら true。
+func (cf *codexFile) meta(e core.Obj) bool {
+	p := core.Map(e["payload"])
+	if cf.id != "" {
+		if core.Str(p["id"]) != cf.id {
+			cf.copiedMeta = true // 写した親の session_meta（agent/control/spawn.rs のフォークは SessionMeta も写す）
+		}
+		return false
+	}
+	cf.id = core.Str(p["id"])
+	cf.cwd = core.Str(p["cwd"])
+	cf.branch = core.Str(core.Get(p, "git", "branch"))
+	cf.start = ts(p["timestamp"])
+	if cf.start == nil {
+		cf.start = ts(e["timestamp"])
+	}
+	spawn := core.Map(core.Get(p, "source", "subagent", "thread_spawn"))
+	cf.parent = codexParent(p)
+	// レビュー用のサブエージェント（SubAgentSource::Review は {"subagent":"review"}）
+	reviewer := core.Str(core.Get(p, "source", "subagent")) == "review"
+	cf.reviewer = reviewer
+	cf.role = firstNonEmpty(core.Str(spawn["agent_role"]), core.Str(p["agent_role"]), core.Str(spawn["agent_nickname"]), core.Str(p["agent_nickname"]))
+	if reviewer && cf.role == "" {
+		cf.role = "review"
+	}
+	if n, ok := core.Num(p["subagent_history_start_ordinal"]); ok {
+		cf.skip, cf.startOrdinal = codexSkipOrdinal, n
+	} else if cf.parent != "" || core.Str(p["forked_from_id"]) != "" {
+		cf.skip = codexSkipMarker
+	}
+	return true
+}
+
+// before は、session_meta の時刻より前の行か（印のない古い版で、親から写した行）。
+func (cf *codexFile) before(e core.Obj) bool {
+	t := ts(e["timestamp"])
+	return t != nil && cf.start != nil && *t < *cf.start
+}
+
+// own は、session_meta でない行 e を、親から写した行（フォーク・サブエージェント）でなければ handle に渡す。
+// 印を待つ行は cf.copied に置き、読み終えたら flush を呼ぶ。LoadUnit と CodeEdits（/edits）が同じ分け方を使う。
+func (cf *codexFile) own(e core.Obj, handle func(core.Obj)) {
+	switch cf.skip {
+	case codexSkipOrdinal:
+		if n, ok := core.Num(e["ordinal"]); ok {
+			if n < cf.startOrdinal {
+				return
+			}
+		} else if cf.before(e) {
+			return
+		}
+	case codexSkipMarker:
+		if !codexOwnSettings(e, cf.id) {
+			if cf.first == nil && ts(e["timestamp"]) != nil {
+				cf.first = e
+			}
+			if cf.keep == nil || cf.keep(e) {
+				cf.copied = append(cf.copied, e)
+			}
+			return
+		}
+		// レビュー用のサブエージェントは親の履歴を写さずに始め（tasks/review.rs の initial_history が None）、
+		// 自分のスレッド ID の thread_settings_applied はあとでコンパクションしたときに初めて書く。
+		// 写した親の session_meta が印より前になければ、印より前も自分の行として時刻で分ける
+		if codexSameWrite(cf.first, e) && (!cf.reviewer || cf.copiedMeta) {
+			// 印より前はすべて写しで、印から後は自分の行（時刻では分けない）
+			cf.skip, cf.start, cf.copied, cf.first = codexSkipTime, nil, nil, nil
+			break
+		}
+		// 印のない古い版で作り、新しい版で再開したファイル（再開でも書く）。印より前には自分の行もあるので時刻で分ける
+		cf.skip = codexSkipTime
+		cf.flush(handle)
+	default:
+		if cf.before(e) {
+			return
+		}
+	}
+	handle(e)
+}
+
+// flush は、印を待っていた行のうち session_meta の時刻より前でないものを handle に渡す
+// （印のない古い版のフォークやサブエージェントは、時刻で分ける）。
+func (cf *codexFile) flush(handle func(core.Obj)) {
+	for _, e := range cf.copied {
+		if !cf.before(e) {
+			handle(e)
+		}
+	}
+	cf.copied, cf.first = nil, nil
 }
 
 // codexSkip は、親から写した行をどう見分けるか。
@@ -119,15 +215,13 @@ func codexOwnSettings(e core.Obj, id string) bool {
 // codexCopyWindow は、写しと印を 1 回でまとめて書いたとみなす幅（秒）。
 const codexCopyWindow = 5 * 60
 
-// codexSameWrite は、印より前の行（copied）が印と一緒に書かれた写しか。Codex は写しと印を 1 回でまとめて書き、
-// 写した行の時刻も書いたときのものなので、先頭の行と印の時刻はほとんど同じになる。
+// codexSameWrite は、印より前の行が印と一緒に書かれた写しか（first は印より前の、時刻のある最初の行。なければ nil）。
+// Codex は写しと印を 1 回でまとめて書き、写した行の時刻も書いたときのものなので、先頭の行と印の時刻はほとんど同じになる。
 // 先頭の行がずっと前なら、印は古い版で作ったファイルを新しい版で再開したときのもので、その前には自分の行がある。
-func codexSameWrite(copied []core.Obj, marker core.Obj) bool {
+func codexSameWrite(first, marker core.Obj) bool {
 	t := ts(marker["timestamp"])
-	for _, e := range copied {
-		if first := ts(e["timestamp"]); first != nil {
-			return t != nil && *t-*first <= codexCopyWindow
-		}
+	if f := ts(first["timestamp"]); f != nil {
+		return t != nil && *t-*f <= codexCopyWindow
 	}
 	return true // 時刻のある行がない（時刻のない行はどのみち数えない）
 }
@@ -534,6 +628,10 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			}
 		}
 		var lastTotal float64 = -1
+		// recModel は、直前の token_usage_record のモデル（応答ごとに選んだモデル）。Codex は応答ごとに token_usage_record を
+		// 書いてから token_count を書くので、次の token_count の model_context_window はこのモデルの分として覚える
+		// （料金と同じモデルで引けるように）。使ったら空にする
+		recModel := ""
 		var lastInfo, lastLimits, lastLast string // lastLast: 前の token_count の last_token_usage
 		var prevTotal core.Tokens
 		records := map[string]bool{}
@@ -543,7 +641,6 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 		// cutEvents・cutMeas は、最初の token_usage_record を読んだときの fromCounts・countMeas の長さ（-1 はまだ無い）。
 		// 古い版で始めて新しい版で再開したファイルは、そこまでを token_count から、そこからを token_usage_record から数える
 		cutEvents, cutMeas := -1, -1
-		var copied []core.Obj // codexSkipMarker で、印を待っているあいだの行（印があれば捨てる）
 		handle := func(e core.Obj) {
 			t := ts(e["timestamp"])
 			p := core.Map(e["payload"])
@@ -586,8 +683,12 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 					if info == nil {
 						return
 					}
+					model := cf.model
+					if recModel != "" {
+						model, recModel = recModel, ""
+					}
 					if w := core.NumOr0(info["model_context_window"]); w > 0 {
-						cf.windows[cf.model] = max(cf.windows[cf.model], w)
+						cf.windows[model] = max(cf.windows[model], w)
 					}
 					raw, _ := json.Marshal(info)
 					total := core.NumOr0(core.Get(info, "total_token_usage", "total_tokens"))
@@ -648,6 +749,15 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 					if v, ok := core.Num(p["duration_ms"]); ok && v >= 0 {
 						s.Measure("turn_duration", t, v/1000)
 					}
+				case "mcp_tool_call_end":
+					// legacy の版が残す MCP のツールの呼び出しの終わり。result は Rust の Result（{"Err": 文} か {"Ok": {…, "isError": true}}）。
+					// 結果（function_call_output）には success がないので、失敗したものはここで PR の操作から外す
+					s.Agent(t)
+					if id := core.Str(p["call_id"]); prs.waiting(id) {
+						if r := core.Map(p["result"]); r["Err"] != nil || core.Map(r["Ok"])["isError"] == true {
+							prs.result(s, id, false, "", t)
+						}
+					}
 				case "turn_aborted":
 					s.Agent(t)
 					if core.Str(p["reason"]) == "interrupted" { // 人が止めた（replaced・review_ended・budget_limited は数えない）
@@ -697,6 +807,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 				if m := core.Str(p["model"]); m != "" {
 					model = m
 				}
+				recModel = model
 				fromRecords = append(fromRecords, codexEvent(t, model, cf.tier, codexTokens(p["usage"]), true))
 				recordMeas = append(recordMeas, codexMeasures(t, core.Map(p["usage"]), 0)...)
 			case "response_item":
@@ -773,39 +884,9 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 				s.Agent(t)
 			}
 		}
-		// before は、session_meta の時刻より前の行か（印のない古い版で、親から写した行）。
-		before := func(e core.Obj) bool {
-			t := ts(e["timestamp"])
-			return t != nil && cf.start != nil && *t < *cf.start
-		}
 		line := func(e core.Obj) {
 			if core.Str(e["type"]) == "session_meta" {
-				if cf.id != "" && core.Str(core.Map(e["payload"])["id"]) != cf.id {
-					cf.copiedMeta = true // 写した親の session_meta（agent/control/spawn.rs のフォークは SessionMeta も写す）
-				}
-				if cf.id == "" { // 2 つめからは写した親のもの
-					p := core.Map(e["payload"])
-					cf.id = core.Str(p["id"])
-					cf.cwd = core.Str(p["cwd"])
-					cf.branch = core.Str(core.Get(p, "git", "branch"))
-					cf.start = ts(p["timestamp"])
-					if cf.start == nil {
-						cf.start = ts(e["timestamp"])
-					}
-					spawn := core.Map(core.Get(p, "source", "subagent", "thread_spawn"))
-					cf.parent = codexParent(p)
-					// レビュー用のサブエージェント（SubAgentSource::Review は {"subagent":"review"}）
-					reviewer := core.Str(core.Get(p, "source", "subagent")) == "review"
-					cf.reviewer = reviewer
-					cf.role = firstNonEmpty(core.Str(spawn["agent_role"]), core.Str(p["agent_role"]), core.Str(spawn["agent_nickname"]), core.Str(p["agent_nickname"]))
-					if reviewer && cf.role == "" {
-						cf.role = "review"
-					}
-					if n, ok := core.Num(p["subagent_history_start_ordinal"]); ok {
-						cf.skip, cf.startOrdinal = codexSkipOrdinal, n
-					} else if cf.parent != "" || core.Str(p["forked_from_id"]) != "" {
-						cf.skip = codexSkipMarker
-					}
+				if cf.meta(e) {
 					cf.b = core.NewBuilder("Codex", cf.id)
 					cf.b.File = cf.path
 				}
@@ -814,43 +895,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			if cf.b == nil {
 				return
 			}
-			// 親から写した履歴は数えない
-			switch cf.skip {
-			case codexSkipOrdinal:
-				if n, ok := core.Num(e["ordinal"]); ok {
-					if n < cf.startOrdinal {
-						return
-					}
-				} else if before(e) {
-					return
-				}
-			case codexSkipMarker:
-				if !codexOwnSettings(e, cf.id) {
-					copied = append(copied, e)
-					return
-				}
-				// レビュー用のサブエージェントは親の履歴を写さずに始め（tasks/review.rs の initial_history が None）、
-				// 自分のスレッド ID の thread_settings_applied はあとでコンパクションしたときに初めて書く。
-				// 写した親の session_meta が印より前になければ、印より前も自分の行として時刻で分ける
-				if codexSameWrite(copied, e) && (!cf.reviewer || cf.copiedMeta) {
-					// 印より前はすべて写しで、印から後は自分の行（時刻では分けない）
-					cf.skip, cf.start, copied = codexSkipTime, nil, nil
-					break
-				}
-				// 印のない古い版で作り、新しい版で再開したファイル（再開でも書く）。印より前には自分の行もあるので時刻で分ける
-				cf.skip = codexSkipTime
-				for _, c := range copied {
-					if !before(c) {
-						handle(c)
-					}
-				}
-				copied = nil
-			default:
-				if before(e) {
-					return
-				}
-			}
-			handle(e)
+			cf.own(e, handle) // 親から写した履歴は数えない
 		}
 		for _, seg := range chain {
 			errs.file(seg.path, core.ReadJSONLBad(seg.path, func(e core.Obj) {
@@ -868,11 +913,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			continue
 		}
 		cf.b.File = cf.path
-		for _, e := range copied { // 印のない古い版のフォークやサブエージェントは、時刻で分ける
-			if !before(e) {
-				handle(e)
-			}
-		}
+		cf.flush(handle)
 		pending, meas := fromCounts, countMeas
 		if cutEvents >= 0 {
 			// 新しい版は応答ごとに token_usage_record を書いてから token_count を書く（同じ応答を重ねて書いている）。
@@ -1048,7 +1089,7 @@ var (
 	// codexEvents の 1 段めは読むもの、残りはわざと読まないもの
 	codexEvents = map[string]bool{
 		"user_message": true, "agent_message": true, "token_count": true, "thread_settings_applied": true, "entered_review_mode": true,
-		"task_complete": true, "turn_complete": true, "turn_aborted": true, "item_completed": true,
+		"task_complete": true, "turn_complete": true, "turn_aborted": true, "item_completed": true, "mcp_tool_call_end": true,
 
 		"exited_review_mode": true, "task_started": true, "turn_started": true, "item_started": true, "error": true, "warning": true,
 		"stream_error": true, "background_event": true, "session_configured": true, "shutdown_complete": true, "deprecation_notice": true,
@@ -1058,7 +1099,7 @@ var (
 		"thread_name_updated": true, "undo_started": true, "undo_completed": true, "plan_update": true, "turn_diff": true,
 		"exec_command_begin": true, "exec_command_output_delta": true, "exec_command_end": true, "terminal_interaction": true,
 		"exec_approval_request": true, "apply_patch_approval_request": true, "elicitation_request": true, "request_user_input": true,
-		"patch_apply_begin": true, "patch_apply_end": true, "mcp_tool_call_begin": true, "mcp_tool_call_end": true,
+		"patch_apply_begin": true, "patch_apply_end": true, "mcp_tool_call_begin": true,
 		"mcp_startup_update": true, "mcp_startup_complete": true, "mcp_list_tools_response": true,
 		"web_search_begin": true, "web_search_end": true, "image_generation_begin": true, "image_generation_end": true,
 		"view_image_tool_call": true, "get_history_entry_response": true, "list_custom_prompts_response": true, "list_skills_response": true,
@@ -1471,9 +1512,13 @@ func codexCallOutput(output any) (string, bool) {
 //   - 自動の承認のレビューが断った: 「automatic approval review denied the action」
 //   - フックが断った: 「rejected by configuration」
 //   - 人が止めた: 「aborted by user after 1.2s」、exec_command は「Wall time: 1.2 seconds\naborted by user」
+//   - MCP のツールの呼び出しを実行しなかった（core/src/mcp_tool_call.rs の notify_mcp_tool_call_skip。結果には success がない）:
+//     「user rejected MCP tool call」「user cancelled MCP tool call」「MCP tool call cancelled before approval」
+//     「MCP tool call cancelled: interactive approval is unavailable in exec mode」「MCP tool call blocked by app configuration」
+//     「MCP tool call requires approval, but approval policy is never」。これらは結果の文の全体
 //
 // 断った理由を人が書いたもの（自由な文）は見分けられないので数える。決まった文だけを、結果の文の先頭で見る。
-var codexDeclinedRe = regexp.MustCompile(`^(?:(?:(?:exec command |patch )?rejected by user|rejected by configuration|automatic approval review denied the action)\b|aborted by user after \d+\.\ds\b|Wall time: \d+\.\d seconds\naborted by user$)`)
+var codexDeclinedRe = regexp.MustCompile(`^(?:(?:(?:exec command |patch )?rejected by user|rejected by configuration|automatic approval review denied the action)\b|aborted by user after \d+\.\ds\b|Wall time: \d+\.\d seconds\naborted by user$|(?:user rejected MCP tool call|user cancelled MCP tool call|MCP tool call cancelled before approval|MCP tool call cancelled: interactive approval is unavailable in exec mode|MCP tool call blocked by app configuration|MCP tool call requires approval, but approval policy is never)$)`)
 
 // codexDeclined は、ツールの結果の文が、Codex が呼び出しを実行しなかったことを示すか。
 // Codex だけで見る（ほかのエージェントでは、ツールの出力がたまたまこの文で始まることがあり得るので core.ResultFailed には入れない）。

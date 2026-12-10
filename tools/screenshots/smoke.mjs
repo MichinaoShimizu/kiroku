@@ -137,7 +137,7 @@ async function run(env) {
     check("絞り込んでいないときは、凡例に件数（20 / 20 sessions）を出さない", await p.locator("#legend .count").count() === 0);
     check("ロゴはこのファイルを開き直すリンク（/ ではディスクの一番上へ行く）", await p.evaluate(() => document.querySelector("#home").getAttribute("href") === location.href.split(/[?#]/)[0]));
     check("ロゴが検索欄に隠れない", await p.evaluate(() => document.querySelector(".brand .word").getBoundingClientRect().right <= document.querySelector(".search").getBoundingClientRect().left));
-    check("ロゴの下に kiroku が何かを 1 行で出し、検索欄に重ならない（とても狭い画面では出さない）", await p.evaluate(w => { const g = document.querySelector(".tagline"), r = g.getBoundingClientRect();
+    check("ロゴの下に kiroku が何かを 1 行で出し、検索欄に重ならない（とても狭い画面と、kiroku serve の点が並ぶスマホでは出さない）", await p.evaluate(w => { const g = document.querySelector(".tagline"), r = g.getBoundingClientRect();
       return w < 375 ? !g.checkVisibility() : g.checkVisibility() && r.height < 20 && r.right <= document.querySelector(".search").getBoundingClientRect().left; }, env.viewport.width));
     // カレンダーが主役：① から下のパネルは閉じていて、上の帯は使ったものだけ
     check("上の帯は使ったものだけ（残したもの：コミット・変えた行・PR は出さない）", await p.locator('#kpis .kpi.out, #kpis [data-metric="commits"], #kpis [data-metric="lines"], #kpis [data-metric="aiCommits"], #kpis [data-metric="prs"]').count() === 0);
@@ -192,7 +192,7 @@ async function run(env) {
     const at = () => p.evaluate(() => ["#rd", "#view"].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y + scrollY)]; }));
     const pos0 = await at();
     await view("sum");
-    check("カレンダーからサマリーを開くと、すぐサンキーの名前の後ろに札がある（隠れたまま描いた図でも、開いたときに敷く）", await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility());
+    check("カレンダーからサマリーを開くと、すぐサンキーの名前の後ろに札がある（隠れたまま描いた図でも、開いたときに敷く）", await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility({visibilityProperty: true}));
       return innerWidth <= 600 || !document.querySelector("#review .isk") || (ts.length > 0 && ts.every(x => x.previousElementSibling && x.previousElementSibling.matches("rect.skbg"))); }));
     check("内訳は初めはたたんであり、見出しの横に中のカードの名前が 1 行ある。押すと開き、開いたかは覚える。たたむ箱は 1 段だけで、消したカード（推移・使い方・ばらつき）はない", await p.evaluate(async () => {
       const wait = () => new Promise(r => setTimeout(r, 50));
@@ -734,7 +734,7 @@ async function run(env) {
       if (gn != null) check("クレジット ÷ コミットは、Git のコミットで割ると名前で言う", /per Git commit|Git コミットあたり/.test(gn), gn); }
     { // サンキーの名前と量は、色の帯に重ねない。狭い画面（600px 以下）では、図の文字の代わりに下の一覧
       const sk = await p.evaluate(() => { const f = document.querySelector("#review .isk"); if (!f) return null;
-        const ts = [...f.querySelectorAll("text.skt")].filter(x => x.checkVisibility()).map(x => x.getBoundingClientRect()), bs = [...f.querySelectorAll("path.skl")].map(x => x.getBoundingClientRect());
+        const ts = [...f.querySelectorAll("text.skt")].filter(x => x.checkVisibility({visibilityProperty: true})).map(x => x.getBoundingClientRect()), bs = [...f.querySelectorAll("path.skl")].map(x => x.getBoundingClientRect());
         const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
         const li = [...f.querySelectorAll(".sklist li")].filter(x => x.checkVisibility()).length, nodes = f.querySelectorAll("rect.skn:not(.o)").length;
         return {narrow: innerWidth <= 600, texts: ts.length, over: ts.filter(t => bs.some(b => hit(t, b))).length, overT: ts.filter((t, i) => ts.some((u, j) => j !== i && hit(t, u))).length, li, nodes}; });
@@ -895,7 +895,13 @@ async function run(env) {
     check("検索に使うプロンプトがある", word !== "");
     await p.keyboard.press("/");
     check("/ で検索欄に移る", await p.evaluate(() => document.activeElement && document.activeElement.id === "q"));
+    const kbdShown = () => p.evaluate(() => document.querySelector(".search kbd").checkVisibility());
+    const kb0 = await kbdShown();
     await p.locator("#q").fill(word); await pause();
+    if (env.viewport.width > 1000) check("検索欄に字があるときは「/」の印を出さない（空なら出す）", kb0 && !await kbdShown());
+    { const say = await p.waitForFunction(() => document.querySelector("#srst").textContent, null, { timeout: 3000 }).then(h => h.jsonValue(), () => "");
+      const n = await p.evaluate(() => [document.querySelectorAll("#sres .srow[data-s]").length, document.querySelector("#srst").getAttribute("role")]);
+      check("検索結果の数を、読み上げる場所（role=status）で言う", n[1] === "status" && /^Search results: \d+ sessions?, \d+ commits?$/.test(say), say); }
     const heading = await p.locator("#sres h2").first().innerText();
     check("検索結果が出る", heading === "Search results", heading);
     check("検索の最中は結果だけ（期間の行・凡例・カレンダー・サマリーは隠す）", await p.evaluate(() => document.querySelector("#sres").checkVisibility() && ["#tl", "#review", "#legend", ".week"].every(q => !document.querySelector(q).checkVisibility())));
@@ -913,6 +919,40 @@ async function run(env) {
     check("閉じると検索結果に戻る", await p.evaluate(() => !!document.activeElement.closest("#sres .srow[data-s]")));
     await p.locator("#sclear").click(); await pause();
     check("検索をやめると元の表示に戻る", await p.locator("#q").inputValue() === "" && await p.locator("#review .stat").count() > 0 && await p.locator("#tl").isVisible() && await p.locator("#sres").isHidden());
+    check("検索をやめると、読み上げる結果の数も消える", await p.evaluate(() => document.querySelector("#srst").textContent === ""));
+    // 検索欄の Esc と、ブラウザーが欄を空にしたとき（type=search の ×。search の出来事）も、Backspace で消したときと同じく結果と読み上げを閉じる
+    // （欄だけが空になり、結果と「Search results: 2 sessions…」が残っていた）
+    const closed = () => p.evaluate(() => document.querySelector("#q").value === "" && document.querySelector("#sres").hidden && document.querySelector("#srst").textContent === "" && document.querySelector("#tl").checkVisibility());
+    const searchFor = async () => { await p.locator("#q").fill(word); await p.waitForFunction(() => document.querySelector("#srst").textContent !== "", null, { timeout: 3000 }); };
+    await searchFor(); await p.locator("#q").focus(); await p.keyboard.press("Escape"); await pause();
+    check("検索欄で Esc を押すと、欄が空になり、結果と読み上げる結果の数も閉じる", await closed());
+    await searchFor(); await p.evaluate(() => { const q = document.querySelector("#q"); q.value = ""; q.dispatchEvent(new Event("search")); }); await pause();
+    check("ブラウザーが検索欄を空にしたとき（search の出来事だけ）も、結果と読み上げる結果の数を閉じる", await closed());
+  });
+
+  // クレジット残高が尽きた上限（Claude Code の "Credit balance is too low"。ダミーデータにはないので、表示中の期間の上限の 1 つをそうしたことにする）。
+  // カレンダーの印は「Hit the usage limit」と言わず、セッションの数字は括弧を重ねず、サマリーと Worth a look は、ふつうの上限も同じ「·」の形で並べる
+  await step("クレジットが尽きた上限", async () => {
+    await p.goto(url); await loaded(p);
+    const h = await p.evaluate(() => { const {ws, we} = period(), s = DATA.find(s => (s.limits || []).filter(t => t >= ws && t < we).length && DATA.some(o => o !== s && (o.limits || []).some(t => t >= ws && t < we))) || DATA.find(s => (s.limits || []).some(t => t >= ws && t < we));
+      if (!s) return null; const at = s.limits.find(t => t >= ws && t < we); s.limitCredit = [at]; render(); return {id: s.id, at, all: DATA.reduce((n, o) => n + (o.limits || []).filter(t => t >= ws && t < we).length, 0)}; });
+    if (!h){ console.log("  skip この期間に上限がない"); return; }
+    await pause();
+    const m = await p.evaluate(h => { const b = [...document.querySelectorAll("#tl .lim")].find(x => x.dataset.id === h.id && +x.dataset.t === h.at); return b ? [b.title, b.getAttribute("aria-label")] : null; }, h);
+    check("クレジットが尽きた上限の印は「Credit balance ran out (add credits)」と言い、「Hit the usage limit」と言わない", !!m && m.every(x => x.includes("Credit balance ran out (add credits)") && !/Hit the usage limit/.test(x)), JSON.stringify(m));
+    await p.evaluate(id => select(id), h.id); await pause();
+    const v = await p.evaluate(() => { const k = [...document.querySelectorAll("#panel .k")].find(x => x.textContent === "Usage limit hits"); return k ? k.parentElement.lastElementChild.textContent : ""; });
+    check("セッションの数字は「11:12 · Credit balance ran out (add credits)」の形（括弧を重ねない）", /\d\d:\d\d · Credit balance ran out \(add credits\)/.test(v) && !/\(\(|\)\)/.test(v), v);
+    await p.keyboard.press("Escape"); await pause();
+    await view("sum");
+    const sm = await p.evaluate(() => { const b = document.querySelector('#review [data-metric="limits"]'), f = (lastFlags || []).find(x => x.k === "limits");
+      return {stat: b ? b.closest(".stat").textContent : "", see: f ? f.L.see : "", why: f ? f.L.why : ""}; });
+    const cr = "Credit balance ran out (add credits)", mixed = h.all > 1;
+    check("サマリーの上限の数と Worth a look は、クレジットが尽きたものも解除の時刻も「·」でつなぐ（「(resets …)」と括弧にしない）",
+      [sm.stat, sm.see].every(x => x.includes(` · ${cr}`) && !/\(resets/.test(x)), JSON.stringify(sm));
+    check("Worth a look の「なぜ大事か」は、クレジットが尽きたものがあれば、クレジットを足すまで止まると言う（ふつうの上限と混ざれば、解除と両方）",
+      mixed ? /until it resets, or until credits are added/.test(sm.why) : /until credits are added; it does not reset by waiting/.test(sm.why), JSON.stringify(sm));
+    await view("cal"); await p.goto(url); await loaded(p); // 書き換えた DATA を元に戻す
   });
 
   await step("表示の切り替え", async () => {
@@ -964,18 +1004,20 @@ async function run(env) {
       const sk = await p.evaluate(() => { const c = document.querySelector("#review .isk"); if (!c) return null; const say = c.closest(".inscol, .insg, .ikg, section, div").querySelector(".isay");
         const out = [...c.querySelectorAll(".sklist .skcol:last-child .skn2")].map(x => x.textContent);
         return {out, txt: say ? say.textContent : "", list: [...c.querySelectorAll(".sklist .skcol")].map(g => [...g.querySelectorAll("li b")].reduce((a, b) => a + parseInt(b.textContent), 0))}; });
-      const ORD = [["Changed GitHub", "GitHub に反映"], ["Local changes only", "手元の変更だけ"], ["No changes", "変更なし"], ["Not recorded", "記録なし"]];
+      const ORD = [["Reached GitHub", "GitHub に反映"], ["Local changes only", "手元の変更だけ"], ["No changes", "変更なし"], ["Not recorded", "記録なし"]];
       const idx = sk ? sk.out.map(x => ORD.findIndex(o => o.includes(x))) : [];
       const pcs = sk ? [...sk.txt.matchAll(/(\d+)%/g)].map(m => +m[1]) : [];
       const onlyUnk = sk && idx.every(i => i === ORD.length - 1);
       check("サンキーの右の列は「GitHub に反映したか」の 4 つだけで、決まった順に並び、1 文はその全部を割合（足して 100）で言う", !sk || (idx.every(i => i >= 0) && idx.every((v, i) => i === 0 || idx[i - 1] < v)
         && (onlyUnk ? pcs.length === 0 : pcs.length === idx.length && pcs.reduce((a, v) => a + v, 0) === 100)), JSON.stringify({sk, pcs}));
       check("サンキーの一覧の割合は、列ごとに足して 100", !sk || sk.list.every(v => v === 100), JSON.stringify(sk && sk.list));
+      check("サンキーの 1 文は「27% reached GitHub, 60% local changes only」の形（「… sessions 27%」と言わない）", !sk || onlyUnk || (!/sessions \d+%/.test(sk.txt) && [...sk.txt.matchAll(/\d+% (reached GitHub|local changes only|no changes|not recorded)/g)].length === idx.length), sk && sk.txt);
+      check("サンキーの右の列の名前は「Reached GitHub?」", !sk || await p.evaluate(() => [document.querySelector("#review .isk .skcol:last-child .iksh"), [...document.querySelectorAll("#review .isk text.skh")].at(-1)].every(h => h && h.textContent === "Reached GitHub?")));
     }
     if (await p.locator('#review [data-skm]').count()){ // 「手動の push も含める」（既定はオン）：押すと切り替わり、オンのときは 1 文がそう言う。手動の分を足すので、オンの方が変更を残した割合は減らない。もう一度押すと戻る
       const st0 = () => p.evaluate(() => { const c = document.querySelector("#review .isk"), say = c.closest(".inscol, .insg, .ikg, section, div").querySelector(".isay");
         const li = [...c.querySelectorAll(".sklist .skcol:last-child li")].map(l => [l.querySelector(".skn2").textContent, parseInt(l.querySelector("b").textContent)]);
-        return {txt: say.textContent, up: li.filter(([n]) => /^(Changed GitHub|Local changes only|GitHub に反映|手元の変更だけ)$/.test(n)).reduce((a, x) => a + x[1], 0),
+        return {txt: say.textContent, up: li.filter(([n]) => /^(Reached GitHub|Local changes only|GitHub に反映|手元の変更だけ)$/.test(n)).reduce((a, x) => a + x[1], 0),
           on: document.querySelector("#review [data-skm]").getAttribute("aria-pressed") === "true"}; });
       const a = await st0(); await p.locator('#review [data-skm]').click(); await pause(); const b = await st0();
       const [on, off] = a.on ? [a, b] : [b, a];
@@ -985,11 +1027,27 @@ async function run(env) {
       check("もう一度押すと元に戻る", (await st0()).on === a.on);
     }
     { // サンキーの名前は、どれもカードの地の色の札の上（色の帯に直接乗らない）
-      const lb = await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility());
+      const lb = await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility({visibilityProperty: true}));
         const bad = ts.filter(x => { const r = x.previousElementSibling; if (!r || !r.matches("rect.skbg")) return true; const a = x.getBoundingClientRect(), b = r.getBoundingClientRect(), f = getComputedStyle(r).fill;
           return !(b.left <= a.left + 1 && b.right >= a.right - 1 && b.top <= a.top + 1 && b.bottom >= a.bottom - 1) || f === "none" || /rgba\(.*, 0\)/.test(f) || +getComputedStyle(r).fillOpacity < 1; }).map(x => x.textContent);
         return {n: ts.length, bad, narrow: innerWidth <= 600}; });
       check("サンキーの名前と量は、どれも不透明な札の上にある（狭い画面では図の名前を出さず、下の一覧）", lb.narrow ? lb.n === 0 : lb.n > 0 && lb.bad.length === 0, JSON.stringify(lb));
+    }
+    { // サンキーの字（帯の根元の量と割合・節の名前・列の見出し）は、図が縮んでも画面で 11px 以上（1440 px でも 8px ほどに縮んでいた）。
+      // 帯の根元の字は、全部が入らなければ短い形（量と全体の割合・量と %・% だけ）にし、それでも入らない細い帯でだけ出さない
+      // （11px にしたら全部の形が入らず、1440 と 1000 でどの帯の字も消えていた）。節の名前は列の中で重ならず、決まった横の場所に収まる
+      if (await p.locator('#review [data-skk="cost"]').count()){ await p.locator('#review [data-skk="cost"]').click(); await pause(); }
+      const fz = await p.evaluate(() => { const svg = document.querySelector("#review .isk svg"); if (!svg || !svg.checkVisibility()) return null;
+        const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, px = x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1), all = [...svg.querySelectorAll("text.skf")];
+        const ts = all.filter(x => x.getAttribute("visibility") !== "hidden"), nl = [...svg.querySelectorAll("text.skt, text.skh")];
+        const out = ts.filter(x => { const b = x.getBBox(); return !b.width || b.x + b.width > +x.dataset.xmax + .5; }).map(x => x.textContent);
+        const side = [...svg.querySelectorAll("text.skt[data-lo]")].filter(x => x.getAttribute("visibility") !== "hidden").filter(x => { const b = x.getBBox(); return b.x < +x.dataset.lo - 1 - parseFloat(getComputedStyle(x).fontSize) * .2 || b.x + b.width > +x.dataset.hi + 1; }).map(x => x.textContent);
+        const sk = [...svg.querySelectorAll("text.skt")], over = [];
+        sk.forEach((a, i) => sk.slice(i + 1).forEach(b => { if (a.dataset.c !== b.dataset.c) return; const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.top < q.bottom - 1 && q.top < r.bottom - 1) over.push(`${a.textContent} / ${b.textContent}`); }));
+        return {k: +k.toFixed(3), n: ts.length, of: all.length, small: ts.concat(nl).map(px).filter(v => v < 10.9), out, side, over, shown: ts.map(x => x.textContent)}; });
+      check("サンキーの字（帯の根元・節の名前・列の見出し）は、画面で 11px 以上", !fz || fz.small.length === 0, JSON.stringify(fz));
+      if (fz && env.viewport.width >= 1000) check("サンキーの帯の根元の字は、多くの帯に出て（ダミーデータで 6 本以上）、先の節まで届かない", fz.n >= 6 && fz.out.length === 0, JSON.stringify(fz));
+      check("サンキーの節の名前は、列の中で重ならず、決まった横の場所に収まる", !fz || (fz.over.length === 0 && fz.side.length === 0), JSON.stringify(fz));
     }
     { // サンキーの色：エージェントから出る帯はエージェントの色、プロジェクト（data-p）は左右 2 本の節の間を、そのプロジェクトの色の帯が埋め、プロジェクトから出る帯もプロジェクトの色
       const sc = await p.evaluate(() => { const f = document.querySelector("#review .isk svg"); if (!f || !f.checkVisibility()) return null; /* 狭い画面では図を出さない（一覧だけ） */ const fill = e => e.getAttribute("fill"), r = e => e.getBoundingClientRect(), near = (x, y) => Math.abs(x - y) < 1.5;

@@ -29,6 +29,7 @@ Whether personal data is collected, where it is shown, sent or kept (logs, desti
 
 - 2026-10-10 [DL-3](0003-private-sessions.md) Conversations an agent marks private are shown as counts and times only, in every copy kiroku reads
 - 2026-10-14 [DL-4](0004-user-mediated-diagnostics.md) Format problems reach the maintainer only through the user, as kinds and counts
+- 2026-11-28 [DL-17](0017-serve-cache-on-by-default.md) kiroku serve saves what it read to a disk cache by default, unlike the opt-in archive
 
 ## Compatibility and external contracts (compatibility)
 

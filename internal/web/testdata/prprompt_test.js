@@ -37,8 +37,13 @@ for (const u of ["", "javascript:alert(1)", "http://github.com/o/r/pull/1", "htt
 // マージまでの流れ: 止まっているのは済んでいない最初の段。時間の起点は段ごとに決まったもの
 const T0 = 1000000, P = 2000000, R = 3000000, UP = 4000000;
 const f = x => { const F = prFlow({created: T0, pushed: P, reviewed: R, updated: UP, ...x}); return [F.at, F.label, F.since, F.kind]; };
-eq("draft", f({draft: true, checks: "failing"}), ["draft", "Draft", T0, "wait"]);
-eq("checks failing", f({checks: "failing", review: "changes", conflict: true}), ["checks", "Checks failing", P, "fix"]);
+eq("draft", f({draft: true, checks: "passing"}), ["draft", "Draft", T0, "wait"]);
+// 止まっている段より後ろに直すものがあれば、名前にそれを足して「直すもの」に（コピーのボタンが直しを頼むので、待ちに入れない）
+eq("draft checks failing", f({draft: true, checks: "failing"}), ["draft", "Draft · checks failing", T0, "fix"]);
+eq("conflict review required", f({checks: "passing", review: "required", conflict: true}), ["review", "Review required · merge conflicts", P, "fix"]);
+eq("conflict checks pending", f({checks: "pending", review: "approved", conflict: true}), ["checks", "Checks running · merge conflicts", P, "fix"]);
+eq("checks pending changes conflict", f({checks: "pending", review: "changes", conflict: true}), ["checks", "Checks running · changes requested · merge conflicts", P, "fix"]);
+eq("checks failing", f({checks: "failing", review: "changes", conflict: true}), ["checks", "Checks failing · changes requested · merge conflicts", P, "fix"]);
 eq("checks running", f({checks: "pending", review: "approved"}), ["checks", "Checks running", P, "wait"]);
 eq("changes requested", f({checks: "passing", review: "changes"}), ["review", "Changes requested", R, "fix"]);
 eq("review required", f({checks: "passing", review: "required"}), ["review", "Review required", P, "wait"]);

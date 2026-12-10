@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MichinaoShimizu/kiroku/internal/archive"
 	"github.com/MichinaoShimizu/kiroku/internal/core"
@@ -30,6 +31,11 @@ func TestMain(m *testing.M) {
 	os.Setenv("KIROKU_ARCHIVE_DIR", dir)
 	os.Setenv("KIROKU_CONFIG_DIR", filepath.Join(dir, "config")) // kiroku serve の鍵を、本当の設定の場所に作らない
 	os.Setenv("KIROKU_CACHE_DIR", filepath.Join(dir, "cache"))   // 読み込みの結果も、本当のキャッシュの場所に残さない
+	// 期待値は Asia/Tokyo で数えたもの。time.Local はほかの goroutine（kiroku serve の接続など）も time.Now で読むので、
+	// テストの途中で書きかえず、ここで 1 回だけ決める（setup で書きかえると、前のテストの接続の後始末と競合した）
+	if tokyo, err := time.LoadLocation("Asia/Tokyo"); err == nil {
+		time.Local = tokyo
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

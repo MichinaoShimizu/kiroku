@@ -10,3 +10,15 @@ A new version is a reason to check that kiroku still reads its history (`/source
 | Kiro CLI | 3.6 | kiro.dev/changelog (CLI entries) |
 | Kiro IDE | 1.5 | kiro.dev/changelog (IDE entries) |
 | Kiro Crew | 0.13.1 | GitHub kirodotdev/kirocrew (latest release) |
+
+## Tools pinned in the workflows
+
+Dependabot does not track these. Pinned is read from `.github/workflows/ci.yml` and `release.yml` (Go from the `toolchain` line of `go.mod`); when Latest is newer, bump the pin there by hand (`tools/check.sh` reads staticcheck and govulncheck from `ci.yml`) and update Pinned here.
+
+| Tool | Pinned | Latest | Source |
+|---|---|---|---|
+| staticcheck | 2026.2.2 | 2026.2.2 | GitHub dominikh/go-tools (latest release) |
+| govulncheck | 1.10.0 | 1.10.0 | proxy.golang.org golang.org/x/vuln (@latest) |
+| syft | 1.57.2 | 1.57.2 | GitHub anchore/syft (latest release) |
+| GoReleaser | 2.20.5 | 2.20.6 | GitHub goreleaser/goreleaser (latest release) |
+| Go | 1.26.12 | 1.27.5 | go.dev/dl (latest stable release) |

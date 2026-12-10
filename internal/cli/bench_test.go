@@ -117,7 +117,7 @@ func BenchmarkLarge(b *testing.B) {
 	// disk: kiroku serve を起動し直したとき。前に起動したときにディスクに残した結果から読む（diskcache.go）
 	dir := b.TempDir()
 	c := newLoadCache()
-	c.disk = openDiskCache(dir, 15, "", nil)
+	c.disk = openDiskCache(dir, 15, "", nil, nil)
 	collectCached(srcs, want, 15, c)
 	c.saveToDisk()
 	c.disk.wait()
@@ -127,7 +127,7 @@ func BenchmarkLarge(b *testing.B) {
 	b.Run("disk", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			c := newLoadCache()
-			c.disk = openDiskCache(dir, 15, "", nil)
+			c.disk = openDiskCache(dir, 15, "", nil, nil)
 			fresh := []source.Source{&source.Claude{Root: root}}
 			if got, _ := collectCached(fresh, want, 15, c); len(got) != n {
 				b.Fatalf("read %d sessions, want %d", len(got), n)
