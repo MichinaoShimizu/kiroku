@@ -979,7 +979,7 @@ async function run(env) {
         && (onlyUnk ? pcs.length === 0 : pcs.length === idx.length && pcs.reduce((a, v) => a + v, 0) === 100)), JSON.stringify({sk, pcs}));
       check("サンキーの一覧の割合は、列ごとに足して 100", !sk || sk.list.every(v => v === 100), JSON.stringify(sk && sk.list));
       check("サンキーの 1 文は「27% reached GitHub, 60% local changes only」の形（「… sessions 27%」と言わない）", !sk || onlyUnk || (!/sessions \d+%/.test(sk.txt) && [...sk.txt.matchAll(/\d+% (reached GitHub|local changes only|no changes|not recorded)/g)].length === idx.length), sk && sk.txt);
-      check("サンキーの右の列の名前は「Reached GitHub?」", !sk || await p.evaluate(() => [...document.querySelectorAll("#review .isk .skcol:last-child .iksh, #review .isk text.skh")].every(h => h.textContent === "Reached GitHub?")));
+      check("サンキーの右の列の名前は「Reached GitHub?」", !sk || await p.evaluate(() => [document.querySelector("#review .isk .skcol:last-child .iksh"), [...document.querySelectorAll("#review .isk text.skh")].at(-1)].every(h => h && h.textContent === "Reached GitHub?")));
     }
     if (await p.locator('#review [data-skm]').count()){ // 「手動の push も含める」（既定はオン）：押すと切り替わり、オンのときは 1 文がそう言う。手動の分を足すので、オンの方が変更を残した割合は減らない。もう一度押すと戻る
       const st0 = () => p.evaluate(() => { const c = document.querySelector("#review .isk"), say = c.closest(".inscol, .insg, .ikg, section, div").querySelector(".isay");
