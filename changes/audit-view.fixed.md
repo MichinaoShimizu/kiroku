@@ -1,0 +1,7 @@
+- Pull requests that need a fix behind a stage that is still waiting (merge conflicts while a review is required or checks are running, or failing checks on a draft) are listed under "Needs a fix", and their status names it, such as "Review required · merge conflicts"; they were under "Waiting" while the copy button offered "Resolve the conflicts"
+- On a 390px phone under `kiroku serve`, the header no longer pushes the search button off screen (the tagline is hidden next to the live dot), and the prompt flow's buttons (Copy as Markdown, Code changes, Full screen) wrap instead of widening the page
+- From input to output's band labels stay at least 11px on screen; they shrank to about 8px on a 1440px window
+- On the pull requests page, `←` `→` `T` `W` `M` no longer change the hidden calendar's period
+- Code changes says "Only the first edits are shown." once instead of under every prompt
+- Claude Code's "Credit balance too low" hits are labeled "Credit balance ran out (add credits)" in the session, the breakdown and Worth a look, without the advice to wait for a reset, since the balance doesn't reset by waiting
+- Japanese: プッシュ instead of push in From input to output, ブラウザー throughout, and counts such as 3 回のマージ and 2 件のレビュー; the pull requests page writes 1 時間未満, 5 時間 and 3 日

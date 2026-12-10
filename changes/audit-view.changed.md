@@ -1,0 +1,6 @@
+- `V` also goes to the pull requests page with `kiroku serve --prs` (calendar, summary, pull requests), and the shortcut list says so
+- Search announces the number of results to screen readers, and the `/` hint hides once the search box has text
+- From input to output names its right column "Reached GitHub?" (GitHub まで), calls the first output "Reached GitHub", and its sentence reads "Of $34.54 estimated cost: 21% reached GitHub, 69% local changes only, 10% no changes"; its help explains Not recorded
+- Opened pull requests have one name everywhere, "PRs opened" (PR 作成), and the unit cost is "Per PR opened"
+- The session review prompt asks the Summary to name any pull request the session created, with its URL
+- Long conversations is described as "a peak of at least half the model's context window (at most 200K tokens)"

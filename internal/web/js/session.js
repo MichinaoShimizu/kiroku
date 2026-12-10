@@ -338,7 +338,7 @@ function sessionPrompt(s, active, med){ return inEnglish(() => { // AI に渡す
     "", "# Format",
     "Write the review in exactly this format, as Markdown, in the language I mostly write my prompts in (translate the headings too). Keep the sections in this order.",
     "", mdFence(["## Session review: <the session's title, shortened> (<date and start time>)", "",
-      "### Summary", "2–3 lines: what the session achieved, and the biggest lesson.", "",
+      "### Summary", "2–3 lines: what the session achieved, and the biggest lesson. Name any pull request it created, with its URL as given.", "",
       "### Numbers", "The \"Numbers\" table from the facts, unchanged.", "",
       "### Professional prompt assessment", "Evaluate goal clarity, context, constraints, task decomposition, iteration, verification, and effective use of the agent. Discuss only dimensions supported by evidence; recognize what worked.", "",
       "### Prioritized advice", "At most three actionable improvements. For each: timestamp and short original prompt quote, observed outcome, why the change matters, and a concrete improved prompt. Where one applies, cite the figure or signal from \"Signals for advice\" it rests on; signals are candidates, not verdicts. Distinguish prompt gaps from model/tool failures and task uncertainty.", "",
