@@ -172,3 +172,27 @@ func TestPRURLRejectsInvisible(t *testing.T) {
 		}
 	}
 }
+
+// ResultFailed は、JSON の終了コード・success、文の終了コード、まだ動いている exec_command を失敗にする。
+func TestResultFailed(t *testing.T) {
+	for text, want := range map[string]bool{
+		`{"success": false, "output": "x"}`:                 true,
+		`{"success": "false"}`:                              true,
+		`{"success": true}`:                                 false,
+		`{"output": "ok", "metadata": {"exit_code": 1}}`:    true,
+		`{"output": "ok", "metadata": {"exit_code": 0}}`:    false,
+		`{"exitCode": 2}`:                                   true,
+		`{"exit_status": "0"}`:                              false,
+		"Exit code: 1\nOutput:\nboom":                       true,
+		"Exit code: 0\nOutput:\nfine":                       false,
+		"Process exited with code 3":                        true,
+		"Process running with session ID 12":                true,
+		"Output so far\nProcess running with session ID 12": true,
+		"plain text":        false,
+		`{"success": false`: false, // 読めない JSON は失敗にしない
+	} {
+		if got := ResultFailed(text); got != want {
+			t.Errorf("ResultFailed(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
