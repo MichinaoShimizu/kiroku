@@ -49,7 +49,7 @@ func TestDiskCacheClaudeForkMemo(t *testing.T) {
 	start := func() ([]*core.Session, *loadCache) { // 新しいプロセスのつもりで、Source も作り直す
 		t.Helper()
 		c := newLoadCache()
-		c.disk = openDiskCache(dir, 15, "", t.Logf)
+		c.disk = openDiskCache(dir, 15, "", nil, t.Logf)
 		if c.disk == nil {
 			t.Fatal("no disk cache")
 		}
@@ -331,7 +331,7 @@ func TestDiskCacheRemovesLeftoverTemp(t *testing.T) {
 	os.WriteFile(left, []byte("x"), 0o600)
 	keep := filepath.Join(dir, "other.tmp")
 	os.WriteFile(keep, []byte("x"), 0o600)
-	if openDiskCache(dir, 15, "", nil) == nil {
+	if openDiskCache(dir, 15, "", nil, nil) == nil {
 		t.Fatal("no disk cache")
 	}
 	if _, err := os.Stat(left); !os.IsNotExist(err) {
@@ -458,7 +458,7 @@ func TestCacheDirPerOS(t *testing.T) {
 		}
 	}
 	t.Setenv("KIROKU_CACHE_DIR", abs)
-	if d, err := cacheDir(); err != nil || d != abs {
+	if d, err := cacheDir(); err != nil || d != filepath.Join(abs, "kiroku") {
 		t.Errorf("KIROKU_CACHE_DIR: cacheDir = %q, %v", d, err)
 	}
 }
