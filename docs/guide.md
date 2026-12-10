@@ -370,6 +370,7 @@ How estimated cost is worked out:
 - Claude Code: for sessions where Claude Code records its own cost (`cost-state`), that value is used. This also covers price changes, new models and calls not left in the history, such as auto-compaction. It is not used where it records 0 for a model the history shows was in fact used, and for Sonnet 5.5 in records from Claude Code before 2.1.296, which priced its cache reads too high
 - Kiro Crew: for turns run on backends other than kiro-cli, the USD cost Crew records is used. Turns on its Claude Code and Codex backends are counted from those agents' own history instead
 - Otherwise, tokens in the history are multiplied by the kiroku price table, doubled for responses recorded in fast mode (`speed: "fast"`) and multiplied by 1.1 for US-only inference (`inference_geo: "us"`), plus $10 per 1,000 web searches recorded in the response's usage (`server_tool_use.web_search_requests`; the multipliers don't apply to searches)
+- Regional and multi-region endpoints on Amazon Bedrock (model IDs such as `us.anthropic.…`) and Google Vertex AI cost 10% more than the list price for Claude models from the 4.5 generation on (according to the pricing page); kiroku removes the region prefix and uses the list price, so these estimates read about 10% low
 - Claude Haiku 5.5 is priced at its higher rates for a response whose prompt (new input plus cache writes and reads) was over 100K tokens
 - Codex: see "Codex prices" below
 
