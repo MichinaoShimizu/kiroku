@@ -971,18 +971,20 @@ async function run(env) {
       const sk = await p.evaluate(() => { const c = document.querySelector("#review .isk"); if (!c) return null; const say = c.closest(".inscol, .insg, .ikg, section, div").querySelector(".isay");
         const out = [...c.querySelectorAll(".sklist .skcol:last-child .skn2")].map(x => x.textContent);
         return {out, txt: say ? say.textContent : "", list: [...c.querySelectorAll(".sklist .skcol")].map(g => [...g.querySelectorAll("li b")].reduce((a, b) => a + parseInt(b.textContent), 0))}; });
-      const ORD = [["Changed GitHub", "GitHub に反映"], ["Local changes only", "手元の変更だけ"], ["No changes", "変更なし"], ["Not recorded", "記録なし"]];
+      const ORD = [["Reached GitHub", "GitHub に反映"], ["Local changes only", "手元の変更だけ"], ["No changes", "変更なし"], ["Not recorded", "記録なし"]];
       const idx = sk ? sk.out.map(x => ORD.findIndex(o => o.includes(x))) : [];
       const pcs = sk ? [...sk.txt.matchAll(/(\d+)%/g)].map(m => +m[1]) : [];
       const onlyUnk = sk && idx.every(i => i === ORD.length - 1);
       check("サンキーの右の列は「GitHub に反映したか」の 4 つだけで、決まった順に並び、1 文はその全部を割合（足して 100）で言う", !sk || (idx.every(i => i >= 0) && idx.every((v, i) => i === 0 || idx[i - 1] < v)
         && (onlyUnk ? pcs.length === 0 : pcs.length === idx.length && pcs.reduce((a, v) => a + v, 0) === 100)), JSON.stringify({sk, pcs}));
       check("サンキーの一覧の割合は、列ごとに足して 100", !sk || sk.list.every(v => v === 100), JSON.stringify(sk && sk.list));
+      check("サンキーの 1 文は「27% reached GitHub, 60% local changes only」の形（「… sessions 27%」と言わない）", !sk || onlyUnk || (!/sessions \d+%/.test(sk.txt) && [...sk.txt.matchAll(/\d+% (reached GitHub|local changes only|no changes|not recorded)/g)].length === idx.length), sk && sk.txt);
+      check("サンキーの右の列の名前は「Reached GitHub?」", !sk || await p.evaluate(() => [...document.querySelectorAll("#review .isk .skcol:last-child .iksh, #review .isk text.skh")].every(h => h.textContent === "Reached GitHub?")));
     }
     if (await p.locator('#review [data-skm]').count()){ // 「手動の push も含める」（既定はオン）：押すと切り替わり、オンのときは 1 文がそう言う。手動の分を足すので、オンの方が変更を残した割合は減らない。もう一度押すと戻る
       const st0 = () => p.evaluate(() => { const c = document.querySelector("#review .isk"), say = c.closest(".inscol, .insg, .ikg, section, div").querySelector(".isay");
         const li = [...c.querySelectorAll(".sklist .skcol:last-child li")].map(l => [l.querySelector(".skn2").textContent, parseInt(l.querySelector("b").textContent)]);
-        return {txt: say.textContent, up: li.filter(([n]) => /^(Changed GitHub|Local changes only|GitHub に反映|手元の変更だけ)$/.test(n)).reduce((a, x) => a + x[1], 0),
+        return {txt: say.textContent, up: li.filter(([n]) => /^(Reached GitHub|Local changes only|GitHub に反映|手元の変更だけ)$/.test(n)).reduce((a, x) => a + x[1], 0),
           on: document.querySelector("#review [data-skm]").getAttribute("aria-pressed") === "true"}; });
       const a = await st0(); await p.locator('#review [data-skm]').click(); await pause(); const b = await st0();
       const [on, off] = a.on ? [a, b] : [b, a];

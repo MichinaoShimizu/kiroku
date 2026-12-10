@@ -35,7 +35,7 @@ function detail(s){
       <div><div class="k">${esc(t("Wait time (median)"))}</div><div class="v">${med==null?"—":secsH(med)}</div></div>
       <div><div class="k">${esc(t("Corrections / interruptions"))}</div><div class="v">${s.corrections + s.interrupts}</div></div>
       ${s.compactions && s.compactions.length ? `<div><div class="k">${esc(t("Compactions"))}</div><div class="v">${s.compactions.length}</div><div class="k">${s.compactions.map(hm).join(LSEP())}</div></div>` : ""}
-      ${s.limits && s.limits.length ? `<div><div class="k">${esc(t("Usage limit hits"))}</div><div class="v wv">${s.limits.length}</div><div class="k">${s.limits.map(hm).join(LSEP())}</div></div>` : ""}
+      ${s.limits && s.limits.length ? `<div><div class="k">${esc(t("Usage limit hits"))}</div><div class="v wv">${s.limits.length}</div><div class="k">${esc(s.limits.map(x => limitCredit(s, x) ? `${hm(x)} (${t("Credit balance ran out (add credits)")})` : hm(x)).join(LSEP()))}</div></div>` : ""}
       ${s.source === "Claude Code" ? `<div><div class="k">${esc(s.costReported ? t("Estimated cost (from Claude Code)") : t("Estimated cost"))}</div><div class="v"${sCost == null ? ` title="${esc(NOPRICE)}"` : ""}>${usdH(sCost)}</div></div>
       <div><div class="k">${esc(t("Tokens"))}</div><div class="v">${tok(allTok)}</div></div>
 ` : allTok ? `<div><div class="k">${esc(t("Estimated cost"))}</div><div class="v"${sCost == null ? ` title="${esc(NOPRICE)}"` : ""}>${usdH(sCost)}</div></div>
@@ -49,7 +49,7 @@ function detail(s){
     </div>
     <section class="sinfo" aria-label="${esc(t("Information"))}">
     ${sessionCommits(s)}
-    ${s.prs && s.prs.length ? `<h3>${esc(t("Pull requests created"))} · ${s.prs.length}</h3><ul class="files">${s.prs.map(u => pathRow(u, ext(u, esc(u.replace(/^https?:\/\//, ""))), "pr")).join("")}</ul>` : ""}
+    ${s.prs && s.prs.length ? `<h3>${esc(t("PRs opened"))} · ${s.prs.length}</h3><ul class="files">${s.prs.map(u => pathRow(u, ext(u, esc(u.replace(/^https?:\/\//, ""))), "pr")).join("")}</ul>` : ""}
     <h3>${esc(t("Files edited by AI"))}${s.files.length || records(s.source, "files") ? ` · ${s.nFiles}` : ""}</h3>
     ${(() => { if (!s.files.length) return noneH(esc(records(s.source, "files") ? t("None") : notRec([s.source]))); const us = s.files.map(f => fileLink(s, f)), ls = s.files.map((f, i) => us[i] ? "" : localHref(f, s.projectPath)); // コミットのリンクがなければ、この PC のファイル。断り書きは、そのリンクがあるときだけ
       return `<ul class="files">${s.files.map((f, i) => pathRow(f, fileA(us[i] || ls[i], esc(f)))).join("")}</ul>${us.some(Boolean) || ls.some(Boolean) ? `<p class="note">${esc([us.some(Boolean) ? t("Links marked ↗ open the file on the remote as of the commits made during this session.") : "", ls.some(Boolean) ? (us.some(Boolean) ? t("Other links open the file on this computer as it is now.") : t("Links open the file on this computer as it is now.")) : ""].filter(Boolean).join(JA ? "" : " "))}</p>` : ""}`; })()}
@@ -216,7 +216,7 @@ function flowEvents(s){ // l: 何が起きたか / d: 中身（狭い画面で�
   (s.prAt || []).forEach(p => ev.push({t: p.t, k: "pr", l: t("Created a pull request"), d: `<button class="evd" data-pr="${esc(prKey(s, p))}">${esc(p.url ? prName(p.url) : t("Pull request"))}</button>`}));
   const actL = {merge: t("Merged a pull request"), approve: t("Approved a pull request"), review: t("Reviewed a pull request")};
   (s.prActs || []).forEach(a => { if (actL[a.k]) ev.push({t: a.t, k: "pr", l: actL[a.k], d: a.ref ? `<span class="evd mono">${esc(a.ref)}</span>` : ""}); }); // AI がした PR のマージ・レビュー。どの PR かは、コマンドや MCP の引数に番号があるときだけ
-  (s.limits || []).forEach((at, i) => { const r = limitReset(s, i); ev.push({t: at, k: "warn", l: t("Hit a usage limit"), d: r ? `<span class="evd">${esc(t("resets {time}", {time: r}))}</span>` : ""}); }); // 解除の時刻はエラー文のまま（日付や時間帯がないこともある）
+  (s.limits || []).forEach((at, i) => { const c = limitCredit(s, at), r = c ? "" : limitReset(s, i); ev.push({t: at, k: "warn", l: c ? t("Credit balance ran out (add credits)") : t("Hit a usage limit"), d: r ? `<span class="evd">${esc(t("resets {time}", {time: r}))}</span>` : ""}); }); // 解除の時刻はエラー文のまま（日付や時間帯がないこともある）
   (s.interruptsAt || []).forEach(at => ev.push({t: at, k: "int", l: t("Interrupted")}));
   (s.compactions || []).forEach((at, i) => { const k = compactKind(s, i); ev.push({t: at, k: "cmp", l: t("Conversation compacted"), d: k ? `<span class="evd">${esc(k)}</span>` : ""}); });
   (s.notes || []).forEach(x => { if (x.t) ev.push({t: x.t, k: `note ${x.kind}`, ic: NOTE_ICON[x.kind] || "note", l: NOTE_LABEL()[x.kind] || NOTE_LABEL().other, d: `<span class="evd">${esc(x.text)}</span>`}); }); // 人が打っていないもの（通知・要約など）
@@ -306,7 +306,7 @@ function reviewEvents(s){ // 流れの出来事のうち、振り返りに効く
   (s.prActs || []).forEach(a => { if (actL[a.k]) ev.push({t: a.t, l: actL[a.k], d: a.ref}); });
   (s.interruptsAt || []).forEach(t => ev.push({t, l: "Interrupted"}));
   (s.compactions || []).forEach(t => ev.push({t, l: "Conversation compacted"}));
-  (s.limits || []).forEach(t => ev.push({t, l: "Hit a usage limit"}));
+  (s.limits || []).forEach(t => ev.push({t, l: (s.limitCredit || []).includes(t) ? "Hit a usage limit: the credit balance ran out" : "Hit a usage limit"}));
   s.subagents.forEach(a => { if (a.start) ev.push({t: a.start, l: "Subagent", d: a.type}); });
   return ev.filter(x => x.t).sort((a, b) => a.t - b.t);
 }

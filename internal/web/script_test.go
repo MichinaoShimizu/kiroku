@@ -322,6 +322,10 @@ func TestLimitReset(t *testing.T) {
 		{"js/format.js", `(?m)^function md\(t\)\{.*$`},
 		{"js/format.js", `(?m)^function hm\(t\)\{.*$`},
 		{"js/review.js", `(?ms)^function limitReset\(s, i\)\{.*?\); \}$`},
+		{"js/review.js", `(?m)^function limitHits\(ws, we\)\{.*$`},
+		{"js/review.js", `(?m)^const limitCredit = .*$`},
+		{"js/review.js", `(?m)^const limitAt = .*\n.*$`},
+		{"js/review.js", `(?m)^const fillEn = .*$`},
 	} {
 		src, err := jsFiles.ReadFile(x.file)
 		if err != nil {

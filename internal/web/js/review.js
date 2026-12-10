@@ -1,6 +1,11 @@
 // 見直す候補の判定と指標の推移（スパークライン）
 /* 期間 [ws, we) に利用上限に当たった時刻と、そのセッション */
-function limitHits(ws, we){ const H = []; DATA.forEach(s => (s.limits || []).forEach((t, i) => { if (t >= ws && t < we) H.push({t, s, r: limitReset(s, i)}); })); return H.sort((a,b) => a.t - b.t); }
+// c: 前払いのクレジットが尽きた上限（Claude Code の "Credit balance is too low"。limitCredit に時刻がある）。待っても解除されないので、解除の時刻は持たない
+function limitHits(ws, we){ const H = []; DATA.forEach(s => (s.limits || []).forEach((t, i) => { if (t >= ws && t < we){ const c = limitCredit(s, t); H.push({t, s, c, r: c ? "" : limitReset(s, i)}); } })); return H.sort((a,b) => a.t - b.t); }
+const limitCredit = (s, at) => (s.limitCredit || []).includes(at);
+// limitAt は、上限に当たった時刻と、その横に添える一言（クレジットが尽きた・解除の時刻）。rs は解除の時刻の文の形（"{time} (resets {r})" の訳）
+const limitAt = (h, rs = t("{time} (resets {r})")) => { const time = `${md(h.t)} ${hm(h.t)}`;
+  return h.c ? `${time} · ${t("Credit balance ran out (add credits)")}` : h.r ? fillEn(rs, {time, r: h.r}) : time; };
 /* 期間 [ws, we) のコンパクション（会話を要約して文脈を空けた）の時刻と、そのセッション */
 function compactionsOf(ws, we){ const C = []; DATA.forEach(s => (s.compactions || []).forEach(t => { if (t >= ws && t < we) C.push({t, s}); })); return C.sort((a,b) => a.t - b.t); }
 /* i 番目のコンパクションが自動か手動か（わからなければ ""）。履歴の値はそのまま出さず、決まった言葉にする */
@@ -210,9 +215,11 @@ function findList(w, pw, unit){
   const add = (k, score, see, why, rule, ids) => F.push({k, score, ids: ids || [], L: {see, why, rule}});
   const LH = limitHits(ws, we);
   if (LH.length){
-    const hl = (rs, hs) => hs.slice(-3).map(h => h.r ? fillEn(rs, {time: `${md(h.t)} ${hm(h.t)}`, r: h.r}) : `${md(h.t)} ${hm(h.t)}`).join(TSEP()) + (hs.length > 3 ? TSEP() + "…" : "");
+    const hl = (rs, hs) => hs.slice(-3).map(h => limitAt(h, rs)).join(TSEP()) + (hs.length > 3 ? TSEP() + "…" : "");
     const v = {n: LH.length, list: hl(t("{time} (resets {r})"), LH)};
-    add("limits", 40, LH.length === 1 ? tx("Hit the usage limit once: {list}", v) : tx("Hit the usage limit {n} times: {list}", v), tx("Hitting a limit stops your work until it resets. The cause is often in how you worked just before"), tx("1+ hit"), [...new Set(LH.map(h => h.s.id))].reverse());
+    // 解除を待つ上限の助言は、ふつうの上限があるときだけ。クレジットが尽きただけなら、待っても戻らないので、クレジットを足すことだけを言う
+    add("limits", 40, LH.length === 1 ? tx("Hit the usage limit once: {list}", v) : tx("Hit the usage limit {n} times: {list}", v),
+      LH.every(h => h.c) ? tx("The prepaid credit balance ran out, so work stops until credits are added; it does not reset by waiting") : tx("Hitting a limit stops your work until it resets. The cause is often in how you worked just before"), tx("1+ hit"), [...new Set(LH.map(h => h.s.id))].reverse());
   }
   if (w.fixRate != null && w.prompts >= 10 && w.fixRate >= 20)
     add("fix", w.fixRate, tx("{pct}% of prompts had corrections or interruptions", {pct: w.fixRate}), tx("When a first prompt misses, redoing it costs time and tokens"), tx("20% or more, with 10+ prompts"), w.friction.map(f => f.id));
@@ -220,7 +227,7 @@ function findList(w, pw, unit){
     add("friction", 18, tx("{sessions} with possible friction", ses(w.frictionN ?? w.friction.length)), tx("Rework is concentrated in a few sessions. Opening them usually hints at the cause"), tx("A session with 1+ correction or interruption, or 15+ prompts"), w.friction.map(f => f.id));
   const LC = longCtxOf(ws, we);
   if (LC.length){
-    add("longctx", 34, tx("{sessions} where the conversation grew long and the input read per response rose to {x}× the first part (peak {peak} tokens)", {...ses(LC.length), x: Math.round(Math.max(...LC.map(s => s.ctx[1] / s.ctx[0]))), peak: tok(Math.max(...LC.map(s => s.ctx[2])))}), tx("The longer a conversation, the more earlier context each response rereads, so similar prompts get heavier"), tx("Later input 4×+ the first part, peak at half the model's context window or 200K tokens, whichever is smaller, or more (100K+ tokens when the window is unknown), $0.5+"), LC.map(s => s.id));
+    add("longctx", 34, tx("{sessions} where the conversation grew long and the input read per response rose to {x}× the first part (peak {peak} tokens)", {...ses(LC.length), x: Math.round(Math.max(...LC.map(s => s.ctx[1] / s.ctx[0]))), peak: tok(Math.max(...LC.map(s => s.ctx[2])))}), tx("The longer a conversation, the more earlier context each response rereads, so similar prompts get heavier"), tx("Later input 4×+ the first part, a peak of at least half the model's context window (at most 200K tokens; 100K when the window is unknown), $0.5+"), LC.map(s => s.id));
   }
   const LT = lightOf(ws, we);
   if (u.cost >= 2 && LT.c >= Math.max(1, u.cost * 0.1))

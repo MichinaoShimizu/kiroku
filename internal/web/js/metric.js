@@ -19,7 +19,7 @@ const BRK = {
   // ここから下は、期間の集計（Go）に日ごと・エージェントごとの値がない数。MB の関数で、履歴やコミットから組み立てる
   aiCommits: {n: "AI commits", h: "commits"},
   lines: {n: "Lines in Git commits", h: "lines"},
-  prs: {n: "Pull requests", h: "prs"},
+  prs: {n: "PRs opened", h: "prs"},
   costPerCommit: {n: "Claude Code estimated cost per AI commit", h: "costPerCommit"},
   outSessions: {n: "Claude Code sessions that reached a commit or PR", h: "outSessions"},
   focus: {n: "Focus blocks (60+ min)", h: "focus"},
@@ -227,7 +227,7 @@ function openMetric(id, from){
     const cm = {f: v => `${v}`};
     body = mBars("By agent", by("source", (k, v) => ({name: k, c: agColor(k), mark: agMark(k), v})), cm) +
       mBars("By project", by("project", (k, v) => ({name: k, c: projColor(k), v})), cm) +
-      `<h3>${esc(t("When"))}</h3><div class="msess">${H2.map(x => sesCardH(x.s, `${md(x.t)} ${hm(x.t)} · ${esc(x.s.project)}${x.r ? ` · ${esc(t("resets {r}", {r: x.r}))}` : ""}`)).join("")}</div>`;
+      `<h3>${esc(t("When"))}</h3><div class="msess">${H2.map(x => sesCardH(x.s, `${md(x.t)} ${hm(x.t)} · ${esc(x.s.project)}${x.c ? ` · ${esc(t("Credit balance ran out (add credits)"))}` : x.r ? ` · ${esc(t("resets {r}", {r: x.r}))}` : ""}`)).join("")}</div>`;
   } else {
     const tot = id === "tokens" ? u.tokens : id === "cost" ? costOf(u) : id === "credits" ? u.credits : id === "active" ? w.active : w.prompts;
     // 稼働日は帯から外したので、作業時間の内訳の数字に添える（途中の期間は今日までの日数で）
