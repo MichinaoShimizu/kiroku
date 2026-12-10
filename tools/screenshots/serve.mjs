@@ -264,6 +264,10 @@ try {
   { const pe = await ctx.newPage(); await openWithKey(pe, base); await pe.waitForSelector(".run[data-sid]", { timeout: 15000 });
     const ts = await pe.evaluate(() => { const s = DATA.filter(s => s.nFiles && s.prompts.filter(x => x.t).length >= 3).at(-1); select(s.id); return s.prompts.filter(x => x.t).slice(0, 3).map(x => x.t); });
     await pe.route("**/edits?*", r => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ cut: true, edits: ts.map((t, i) => ({ t: t + 1, file: `src/f${i}.go`, added: 1, removed: 0, lines: ["+x"] })) }) }));
+    await pe.waitForSelector("#panel .flowhd .fcode", { timeout: 5000 });
+    // 「Code changes」は隣の「Copy as Markdown」「Full screen」と同じ高さと字の大きさ（34px・12px と、隣より大きかった）
+    const sz = await pe.evaluate(() => [".fcopy", ".fcode", ".ffull"].map(c => { const e = document.querySelector(`#panel .flowhd ${c}`); return `${Math.round(e.getBoundingClientRect().height)}px/${getComputedStyle(e).fontSize}`; }));
+    check("流れの見出しのボタン（Copy as Markdown・Code changes・Full screen）は同じ高さと字の大きさ", new Set(sz).size === 1, JSON.stringify(sz));
     await pe.locator("#panel .flowhd .fcode").click();
     await pe.waitForSelector("#panel .tl li.code", { timeout: 5000 });
     const r = await pe.evaluate(() => [document.querySelectorAll("#panel .tl li.code").length, [...document.querySelectorAll("#panel .tl li.code .note")].filter(n => /Only the first edits/.test(n.textContent)).length]);

@@ -209,3 +209,21 @@ func TestFindingsHaveHelp(t *testing.T) {
 		}
 	}
 }
+
+// 長い会話の基準（最大の文脈）は、ウィンドウの半分か 200K の小さいほう「以上」。英語で "(at most 200K tokens; …)" と書くと、
+// 上限（200K までしか数えない）に読めたので、画面（HELP・Worth a look）とガイドを同じ言い方にそろえる。
+func TestLongCtxThresholdWording(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/guide.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "a peak of at least half the model's context window, or 200K tokens if that is less (100K"
+	for name, s := range map[string]string{"js": template, "docs/guide.md": string(guide)} {
+		if strings.Contains(s, "at most 200K") {
+			t.Errorf("%s に「at most 200K」が残っている（上限に読める）", name)
+		}
+		if n := strings.Count(s, want); n < 2 {
+			t.Errorf("%s で長い会話の基準を %q の形で書いたところが %d か所（HELP と Worth a look の 2 か所以上あるはず）", name, want, n)
+		}
+	}
+}

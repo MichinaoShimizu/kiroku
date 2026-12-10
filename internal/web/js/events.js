@@ -41,7 +41,9 @@ function setView(v, focus){ if (v === st.view) return; st.view = v; showView();
 document.querySelectorAll("#view button[data-v]").forEach(b => b.onclick = e => { setView(b.dataset.v); if (e.detail) b.blur(); });
 $("#skipcal").onclick = e => { e.preventDefault(); setView("sum", true); };
 $("#prev").onclick = () => go(-1); $("#next").onclick = () => go(1); $("#today").onclick = () => go(null);
-$("#q").oninput = e => { st.q = e.target.value.trim().toLowerCase(); st.srN = st.scN = 0; st.srP = st.srA = ""; render(); }; // 言葉が変わったら、結果はまた先頭の数件から
+// 言葉が変わったら、結果はまた先頭の数件から。空になったら（Backspace・欄の × ・Esc）、結果と読み上げる結果の数を閉じる
+const qInput = () => { const q = $("#q").value.trim().toLowerCase(); if (q === st.q) return; st.q = q; st.srN = st.scN = 0; st.srP = st.srA = ""; render(); };
+$("#q").oninput = qInput; $("#q").addEventListener("search", qInput); // search：type=search の欄を、× や Esc でブラウザーが空にしたとき（input が来ないことがある）
 // 検索欄で Enter か ↓：最初の結果へフォーカスを移す（結果はカレンダーの上）。結果の中では ↑↓ で隣へ、最初の結果で ↑ なら検索欄へ
 $("#q").addEventListener("keydown", e => { if ((e.key !== "Enter" && e.key !== "ArrowDown") || e.isComposing || !st.q) return;
   const f = $("#sres .srow") || $("#srh"); if (f){ e.preventDefault(); f.focus(); } });
@@ -76,7 +78,7 @@ addEventListener("popstate", () => {
 // ←→ を自分で使う部品（入力欄・選択・切り替えのボタン群など）と検索結果（↑↓ で動く）にいるときは、週を動かさない
 const ARROW_OWN = "input, select, textarea, [contenteditable], #sres, .segc, [role=group], [role=radiogroup], [role=tablist], [role=listbox], [role=slider], [role=menu]";
 document.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT"){ if (e.key === "Escape") e.target.blur(); return; }
+  if (e.target.tagName === "INPUT"){ if (e.key === "Escape"){ if (e.target.id === "q" && e.target.value){ e.target.value = ""; qInput(); } e.target.blur(); } return; } // 検索欄の Esc は、欄を空にして結果も閉じる（欄だけ空になり、結果が残っていた）
   // ダイアログ（AI 分析も）のあいだは、うしろの画面を動かさない（Escape はダイアログだけを閉じる）
   if (e.metaKey || e.ctrlKey || e.altKey || $("#keys").open || $("#wk").open || $("#md").open) return;
   const k = e.key;

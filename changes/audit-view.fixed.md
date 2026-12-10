@@ -1,7 +1,11 @@
 - Pull requests that need a fix behind a stage that is still waiting (merge conflicts while a review is required or checks are running, or failing checks on a draft) are listed under "Needs a fix", and their status names it, such as "Review required · merge conflicts"; they were under "Waiting" while the copy button offered "Resolve the conflicts"
 - On a 390px phone under `kiroku serve`, the header no longer pushes the search button off screen (the tagline is hidden next to the live dot), and the prompt flow's buttons (Copy as Markdown, Code changes, Full screen) wrap instead of widening the page
-- From input to output's band labels stay at least 11px on screen; they shrank to about 8px on a 1440px window
+- From input to output's band labels, names and column headings stay at least 11px on screen; they shrank to about 8px on a 1440px window. A band too narrow for its full label shows a shorter one (amount and share of all, then the share only), and a column whose names don't fit with their amounts shows the share only
 - On the pull requests page, `←` `→` `T` `W` `M` no longer change the hidden calendar's period
 - Code changes says "Only the first edits are shown." once instead of under every prompt
-- Claude Code's "Credit balance too low" hits are labeled "Credit balance ran out (add credits)" in the session, the breakdown and Worth a look, without the advice to wait for a reset, since the balance doesn't reset by waiting
+- Claude Code's "Credit balance too low" hits are labeled "Credit balance ran out (add credits)" in the calendar, the session, the breakdown and Worth a look, without the advice to wait for a reset, since the balance doesn't reset by waiting; a week with both kinds of hit says work stops until the limit resets or credits are added
+- Usage limit hits list their reset time the same way as a credit-balance hit, such as "18:07 · resets 21:00" (it was "18:07 (resets 21:00)"), and Session Metrics no longer nests parentheses ("11:12 · Credit balance ran out (add credits)")
+- Long conversations' threshold reads "a peak of at least half the model's context window, or 200K tokens if that is less", instead of "(at most 200K tokens)", which read like a cap
+- Pressing `Esc` in the search box, or its clear button, now closes the results and their screen reader count; only the text was cleared
+- In the prompt flow's toolbar, Code changes is the same size as Copy as Markdown and Full screen
 - Japanese: プッシュ instead of push in From input to output, ブラウザー throughout, and counts such as 3 回のマージ and 2 件のレビュー; the pull requests page writes 1 時間未満, 5 時間 and 3 日
