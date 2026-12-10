@@ -118,7 +118,7 @@ case "$GH_FAKE_MODE" in
   fail) printf 'bad \033[31mthing\033[0m\n' >&2; exit 1 ;;
   garbage) echo "<html>"; exit 0 ;;
   partial) cat "` + dir + `/answer.json"; echo "gh: Resource not accessible by personal access token" >&2; exit 1 ;;
-  hang) sleep 30; exit 0 ;;
+  hang) exec sleep 30 ;;
 esac
 cat "` + dir + `/answer.json"
 `

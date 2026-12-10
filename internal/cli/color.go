@@ -50,16 +50,3 @@ func (s style) cmd(name string, width int) string {
 	}
 	return s.bold(name)
 }
-
-// mark は「✓」「!」「·」に、その意味の色をつける。
-func (s style) mark(m string) string {
-	switch m {
-	case "✓":
-		return s.ok(m)
-	case "!":
-		return s.warn(m)
-	case "·":
-		return s.dim(m)
-	}
-	return m
-}

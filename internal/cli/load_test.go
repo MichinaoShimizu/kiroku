@@ -22,11 +22,10 @@ import (
 
 func setup(t *testing.T) (data any, weeks map[string]*report.Week, rep []source.Report) {
 	t.Helper()
-	tokyo, err := time.LoadLocation("Asia/Tokyo")
-	if err != nil {
-		t.Skip("タイムゾーンのデータがない:", err)
+	// time.Local は TestMain が Asia/Tokyo にしてある（ここで書きかえると、ほかの goroutine の time.Now と競合する）
+	if time.Local.String() != "Asia/Tokyo" {
+		t.Skip("タイムゾーンのデータがない")
 	}
-	time.Local = tokyo
 	h := filepath.Join("testdata", "home")
 	all := source.All(source.Options{
 		ClaudeRoot: filepath.Join(h, ".claude", "projects"),

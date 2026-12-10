@@ -508,7 +508,17 @@ func TestServeLive(t *testing.T) {
 	oldServe, oldStart := serveHTTP, startLive
 	defer func() { serveHTTP, startLive = oldServe, oldStart }()
 	srvc := make(chan *http.Server, 1)
+	// 接続の goroutine は、閉じたあとにも time.Now（time.Local）を読む。止めたあと、それが終わるまで待つ
+	var conns sync.WaitGroup
 	serveHTTP = func(s *http.Server, ln net.Listener) error {
+		s.ConnState = func(_ net.Conn, st http.ConnState) {
+			switch st {
+			case http.StateNew:
+				conns.Add(1)
+			case http.StateClosed, http.StateHijacked:
+				conns.Done()
+			}
+		}
 		srvc <- s
 		return s.Serve(ln)
 	}
@@ -609,6 +619,7 @@ func TestServeLive(t *testing.T) {
 		t.Errorf("/data.json に aiRun がある: %d", code)
 	}
 	srv.Close()
+	http.DefaultClient.CloseIdleConnections()
 	select {
 	case err := <-errc:
 		if err != nil {
@@ -616,6 +627,13 @@ func TestServeLive(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("止まらない")
+	}
+	closed := make(chan struct{})
+	go func() { conns.Wait(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("接続が閉じ終わらない")
 	}
 }
 
