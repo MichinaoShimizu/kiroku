@@ -26,6 +26,7 @@ import (
 // 読んだときの印（Stamp と Tag）とセッションを残し、次の起動では印が同じ Unit を読み直さない。
 // 履歴の中身（依頼文・応答・パス）が入るので、kiroku が書くほかの履歴のファイルと同じく本人だけが読める
 // （フォルダ 0700、ファイル 0600）。kiroku の実行ファイル・時間帯・--gap・--prices が変わったら使わない。
+// フォルダがシンボリックリンクなら、リンクの先の権限を変えずに書かないため、残さない（core.PrivateDir はリンクをたどらない）。
 // 中身を出さない会話（Kiro Crew の incognito・temporary）の写しは残さない。--no-cache で使わず、残っていれば消す。
 
 const (
@@ -39,13 +40,14 @@ const (
 // diskCacheEvery は書き直す間隔の下限（エージェントが動いている間は数秒ごとに読み直すので、そのたびには書かない）。
 var diskCacheEvery = 30 * time.Second
 
-// cacheDir は読み込みの結果を残す場所（$KIROKU_CACHE_DIR、なければ OS のキャッシュの場所の kiroku。Windows は kiroku-cache）。
+// cacheDir は読み込みの結果を残す場所（$KIROKU_CACHE_DIR の kiroku、なければ OS のキャッシュの場所の kiroku。Windows は kiroku-cache）。
+// KIROKU_CACHE_DIR はほかのものと分け合うフォルダかもしれないので、そのものではなく、下に作る kiroku だけを 0700 にする。
 func cacheDir() (string, error) {
 	if d := os.Getenv("KIROKU_CACHE_DIR"); d != "" {
 		if !filepath.IsAbs(d) {
-			return "", fmt.Errorf("KIROKU_CACHE_DIR must be an absolute path: %s", d)
+			return "", fmt.Errorf("KIROKU_CACHE_DIR must be an absolute path: %s", termMsg(d))
 		}
-		return d, nil
+		return filepath.Join(d, "kiroku"), nil
 	}
 	d, err := os.UserCacheDir()
 	if err != nil {
@@ -58,6 +60,40 @@ func cacheDir() (string, error) {
 		return filepath.Join(d, "kiroku-cache"), nil
 	}
 	return filepath.Join(d, "kiroku"), nil
+}
+
+// legacyCacheFile は、前の kiroku が KIROKU_CACHE_DIR のすぐ下に書いた serve-cache の場所（dir が KIROKU_CACHE_DIR の kiroku のときだけ。
+// ほかは空）。読めれば使い、新しい場所に書いたら消す（--no-cache でも消す）ので、版を上げても写しが残らない。
+func legacyCacheFile(dir string) string {
+	d := os.Getenv("KIROKU_CACHE_DIR")
+	if d == "" || !filepath.IsAbs(d) || filepath.Join(d, "kiroku") != dir {
+		return ""
+	}
+	return filepath.Join(d, diskCacheFile)
+}
+
+// errLinkedCache は、キャッシュのフォルダがシンボリックリンクのとき（リンクの先はほかの人が開けるかもしれない）。
+var errLinkedCache = errors.New("is a symbolic link")
+
+// cacheFolder は dir を作り、本人だけが開けるようにする。シンボリックリンクなら何もせずにエラー。
+func cacheFolder(dir string) error {
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s %w", dir, errLinkedCache)
+	}
+	if err := core.PrivateDir(dir); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s %w", dir, errLinkedCache)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	return nil
 }
 
 // ファイルは 1 つの gob の流れで、diskHeader のあとに diskShardMsg が続き、Last の印で終わる。
@@ -111,6 +147,8 @@ func sourceID(s source.Source) string {
 // diskCache は、ディスクに残した結果の読み書き。
 type diskCache struct {
 	path, build string
+	legacy      string          // 前の場所の serve-cache（legacyCacheFile。なければ空）
+	keep        map[string]bool // 起動したときに読む Source（sourceID）。nil ならすべて
 	logf        func(string, ...any)
 
 	mu      sync.Mutex
@@ -144,16 +182,25 @@ var buildHash = sync.OnceValue(func() string {
 })
 
 // openDiskCache は残した結果を読む。読めない・形が違う・古い実行ファイルのものは使わない（次に書くときに置きかわる）。
-// prices は --prices のファイル（目安コストが変わるので、中身が違えば使わない）。
-func openDiskCache(dir string, gap int, prices string, logf func(string, ...any)) *diskCache {
+// prices は --prices のファイル（目安コストが変わるので、中身が違えば使わない）。残さないときは nil で、わけを logf に 1 行書く。
+// keep は今回読む Source の sourceID（nil ならすべて）。ほかの Source の塊（--sources で選ばなかったエージェント、
+// --codex-home を変える前の場所）は読まずに飛ばす（take されずに serve のあいだメモリに残らないように）。
+// logf に出すエラーは、ファイルや環境変数から来た文字を含むので termMsg を通す。
+func openDiskCache(dir string, gap int, prices string, keep map[string]bool, logf func(string, ...any)) *diskCache {
+	notSaving := func(why string) *diskCache {
+		if logf != nil {
+			logf("not saving what kiroku read for a faster next start: %s\n", termMsg(why))
+		}
+		return nil
+	}
 	build := buildHash()
 	if build == "" {
-		return nil
+		return notSaving("could not read kiroku's own executable to tell its version")
 	}
 	if prices != "" {
 		b, err := os.ReadFile(prices)
 		if err != nil {
-			return nil
+			return notSaving("could not read the --prices file (" + err.Error() + ")")
 		}
 		h := sha256.Sum256(b)
 		build += "+" + hex.EncodeToString(h[:])
@@ -162,20 +209,27 @@ func openDiskCache(dir string, gap int, prices string, logf func(string, ...any)
 	zone, off := time.Now().Zone()
 	build += fmt.Sprintf("+tz=%s/%s/%d", os.Getenv("TZ"), zone, off)
 	if _, err := os.Lstat(dir); err == nil { // 前からあって、ほかの人も開けるフォルダも自分だけにする（書かないときも）
-		if err := core.PrivateDir(dir); err != nil {
-			return nil
+		if err := cacheFolder(dir); err != nil {
+			return notSaving(err.Error())
 		}
 	}
-	d := &diskCache{path: filepath.Join(dir, diskCacheFile), build: build, logf: logf, gap: gap}
-	if old, _ := filepath.Glob(filepath.Join(dir, diskCacheFile+".*.tmp")); len(old) > 0 { // 書いている途中で止まった残り
-		for _, p := range old {
-			os.Remove(p)
+	d := &diskCache{path: filepath.Join(dir, diskCacheFile), build: build, legacy: legacyCacheFile(dir), keep: keep, logf: logf, gap: gap}
+	for _, p := range []string{d.path, d.legacy} { // 書いている途中で止まった残り
+		if p == "" {
+			continue
+		}
+		old, _ := filepath.Glob(filepath.Join(filepath.Dir(p), diskCacheFile+".*.tmp"))
+		for _, o := range old {
+			os.Remove(o)
 		}
 	}
-	loaded, memos, err := d.read()
+	loaded, memos, err := d.readFile(d.path)
+	if errors.Is(err, os.ErrNotExist) && d.legacy != "" {
+		loaded, memos, err = d.readFile(d.legacy)
+	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) && logf != nil {
-			logf("not using the saved cache of history (%v); kiroku reads all history and saves it again\n", err)
+			logf("not using the saved cache of history (%s); kiroku reads all history and saves it again\n", termMsg(err.Error()))
 		}
 		return d
 	}
@@ -186,7 +240,12 @@ func openDiskCache(dir string, gap int, prices string, logf func(string, ...any)
 // read はファイルを塊ごとに読み、Source ごとの結果にする。読めない塊・形の合わない Unit は捨てる（読み直す）。
 // 終わりの印まで読めなかったファイルは使わない。
 func (d *diskCache) read() (map[string]*sourceCache, map[string]map[string][]byte, error) {
-	f, err := core.OpenRegular(d.path)
+	return d.readFile(d.path)
+}
+
+// readFile は read と同じことを path から読む（前の場所の serve-cache も読むため）。
+func (d *diskCache) readFile(path string) (map[string]*sourceCache, map[string]map[string][]byte, error) {
+	f, err := core.OpenRegular(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -260,6 +319,9 @@ func (d *diskCache) read() (map[string]*sourceCache, map[string]map[string][]byt
 		if m.Last {
 			complete = true
 			break
+		}
+		if d.keep != nil && !d.keep[m.Source] { // 今回読まない Source の塊は、ほどかない
+			continue
 		}
 		in <- m
 	}
@@ -413,7 +475,7 @@ func (d *diskCache) save(snap func() (*diskFile, error)) {
 				err = d.write(df, gen)
 			}
 			if err != nil && d.logf != nil {
-				d.logf("could not save the cache of history (%v); the next start reads all history\n", err)
+				d.logf("could not save the cache of history (%s); the next start reads all history\n", termMsg(err.Error()))
 			}
 			d.mu.Lock()
 			if !d.again {
@@ -439,7 +501,7 @@ func (d *diskCache) wait() {
 // 書いている間に remove されたら（gen が変わったら）置きかえない。
 func (d *diskCache) write(df *diskFile, gen int) error {
 	dir := filepath.Dir(d.path)
-	if err := core.PrivateDir(dir); err != nil {
+	if err := cacheFolder(dir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, diskCacheFile+".*.tmp") // 0600
@@ -496,7 +558,15 @@ func (d *diskCache) write(df *diskFile, gen int) error {
 	if d.gen != gen {
 		return nil
 	}
-	return os.Rename(name, d.path)
+	if err := os.Rename(name, d.path); err != nil {
+		return err
+	}
+	if d.legacy != "" { // 前の場所の写しは、新しい場所に書けたら消す
+		if err := os.Remove(d.legacy); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // remove は残した結果を消す（隠すものを調べきれなかったとき。前に書いたものに、いまは隠す会話が入っているかもしれない）。
@@ -507,8 +577,13 @@ func (d *diskCache) remove() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.gen++
-	if err := os.Remove(d.path); err != nil && !errors.Is(err, os.ErrNotExist) && d.logf != nil {
-		d.logf("could not delete the cache of history (%v)\n", err)
+	for _, p := range []string{d.path, d.legacy} {
+		if p == "" {
+			continue
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) && d.logf != nil {
+			d.logf("could not delete the cache of history (%s)\n", termMsg(err.Error()))
+		}
 	}
 }
 
@@ -522,11 +597,21 @@ func removeDiskCache() (bool, error) {
 		}
 		return false, nil
 	}
-	err = os.Remove(filepath.Join(dir, diskCacheFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	removed := false
+	for _, p := range []string{filepath.Join(dir, diskCacheFile), legacyCacheFile(dir)} {
+		if p == "" {
+			continue
+		}
+		err := os.Remove(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return removed, err
+		}
+		removed = true
 	}
-	return err == nil, err
+	return removed, nil
 }
 
 // emptyMarks は v の中の、gob が送らずに nil に戻すもの（空の nil ではないスライスとマップ、ゼロの値を指すポインタ）の場所を

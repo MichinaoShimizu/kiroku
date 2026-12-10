@@ -12,21 +12,28 @@ import (
 // MaxCodeEdits は、1 つのセッションから返す編集の数の上限（大きな会話で応答がふくらまないように）。
 const MaxCodeEdits = 2000
 
+// MaxCodeEditBytes は、1 つのセッションから返す差分の大きさ（JSON にしたときの目安、core.CodeEdit.JSONSize の合計）の上限。
+// 1 回の編集は 400 行 × 400 文字までだが、それが MaxCodeEdits 回あると数百 MB になるので、作りながら数えて止める。
+const MaxCodeEditBytes = 8 << 20
+
 // CodeEdits は、1 つのセッションの履歴ファイル（Claude Code・Codex の JSONL。.zst も）から、AI が編集のツールで
 // ファイルを変えた差分を、書いた順に読む（kiroku serve の /edits。押したときだけ読み、覚えておかない）。
 // サブエージェントの会話（Claude Code の isSidechain）は親の流れに置けないので入れない。
 // 上限を超えた分は捨て、捨てたかを返す。
 func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 	byID := map[string][]int{} // ツール呼び出しの ID → edits の番号（結果が失敗なら印を付ける）
+	size := 0
 	push := func(id string, t float64, es ...*core.CodeEdit) {
 		for _, e := range es {
 			if e == nil {
 				continue
 			}
-			if len(edits) >= MaxCodeEdits {
+			n := e.JSONSize()
+			if cut || len(edits) >= MaxCodeEdits || size+n > MaxCodeEditBytes {
 				cut = true
 				return
 			}
+			size += n
 			e.T = t
 			if id != "" {
 				byID[id] = append(byID[id], len(edits))
@@ -180,6 +187,7 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 	}
 	byID := map[string][]int{}
 	last := 0.0
+	size := 0
 	for _, h := range core.List(core.Map(v)["history"]) {
 		user, asst, meta := historyEntry(h)
 		t := ts(user["timestamp"])
@@ -203,9 +211,11 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 			if e == nil {
 				continue
 			}
-			if len(edits) >= MaxCodeEdits {
+			n := e.JSONSize()
+			if len(edits) >= MaxCodeEdits || size+n > MaxCodeEditBytes {
 				return edits, true, nil
 			}
+			size += n
 			e.T = last
 			byID[core.Str(um["id"])] = append(byID[core.Str(um["id"])], len(edits))
 			edits = append(edits, *e)

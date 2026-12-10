@@ -74,7 +74,7 @@ func TestDiskCacheSameView(t *testing.T) {
 	wantJS, wantFull := viewOf(t, fresh)
 
 	c1 := newLoadCache()
-	c1.disk = openDiskCache(dir, 15, "", t.Logf)
+	c1.disk = openDiskCache(dir, 15, "", nil, t.Logf)
 	if c1.disk == nil {
 		t.Fatal("no disk cache")
 	}
@@ -105,7 +105,7 @@ func TestDiskCacheSameView(t *testing.T) {
 		}
 	}
 	c2 := newLoadCache()
-	c2.disk = openDiskCache(dir, 15, "", t.Logf)
+	c2.disk = openDiskCache(dir, 15, "", nil, t.Logf)
 	second, _ := collectCached(srcs, want, 15, c2)
 	gotJS, gotFull := viewOf(t, second)
 	if !bytes.Equal(gotJS, wantJS) {
@@ -140,7 +140,7 @@ func TestDiskCacheSameView(t *testing.T) {
 	f.Close()
 	reads.Store(0)
 	c3 := newLoadCache()
-	c3.disk = openDiskCache(dir, 15, "", t.Logf)
+	c3.disk = openDiskCache(dir, 15, "", nil, t.Logf)
 	collectCached(srcs, want, 15, c3)
 	if n := reads.Load(); n != 1 {
 		t.Errorf("read %d conversations after one changed, want 1", n)
@@ -167,20 +167,20 @@ func TestDiskCacheRejects(t *testing.T) {
 	want := map[string]bool{"claude": true}
 	srcs := []source.Source{&source.Claude{Root: root}}
 	c := newLoadCache()
-	c.disk = openDiskCache(dir, 15, "", nil)
+	c.disk = openDiskCache(dir, 15, "", nil, nil)
 	collectCached(srcs, want, 15, c)
 	c.saveToDisk()
 	c.disk.wait()
 	has := func(d *diskCache) bool { return d != nil && len(d.loaded) > 0 }
-	if !has(openDiskCache(dir, 15, "", nil)) {
+	if !has(openDiskCache(dir, 15, "", nil, nil)) {
 		t.Fatal("saved cache not read back")
 	}
-	if has(openDiskCache(dir, 20, "", nil)) {
+	if has(openDiskCache(dir, 20, "", nil, nil)) {
 		t.Error("used a cache saved with another --gap")
 	}
 	prices := filepath.Join(t.TempDir(), "p.json")
 	os.WriteFile(prices, []byte(`{}`), 0o600)
-	if has(openDiskCache(dir, 15, prices, nil)) {
+	if has(openDiskCache(dir, 15, prices, nil, nil)) {
 		t.Error("used a cache saved without --prices")
 	}
 	// 別の実行ファイルのもの
@@ -191,13 +191,13 @@ func TestDiskCacheRejects(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		os.Chmod(filepath.Join(dir, diskCacheFile), 0o644)
-		if has(openDiskCache(dir, 15, "", nil)) {
+		if has(openDiskCache(dir, 15, "", nil, nil)) {
 			t.Error("used a cache file other users can read")
 		}
 	}
 	// 壊れたファイルは使わない（落ちない）
 	os.WriteFile(filepath.Join(dir, diskCacheFile), b[:len(b)/2], 0o600)
-	if has(openDiskCache(dir, 15, "", nil)) {
+	if has(openDiskCache(dir, 15, "", nil, nil)) {
 		t.Error("used a truncated cache")
 	}
 }
@@ -234,7 +234,7 @@ func TestDiskCacheSkipsCrewPrivate(t *testing.T) {
 		all := crewPrivateSources(t)
 		dir := filepath.Join(t.TempDir(), "cache")
 		c := newLoadCache()
-		c.disk = openDiskCache(dir, 15, "", nil)
+		c.disk = openDiskCache(dir, 15, "", nil, nil)
 		collectCached(all, want, 15, c)
 		c.saveToDisk()
 		c.disk.wait()
@@ -249,7 +249,7 @@ func TestDiskCacheSkipsCrewPrivate(t *testing.T) {
 			t.Errorf("sources %v: the disk cache lacks an ordinary conversation", want)
 		}
 		c2 := newLoadCache()
-		c2.disk = openDiskCache(dir, 15, "", nil)
+		c2.disk = openDiskCache(dir, 15, "", nil, nil)
 		data, _ := collectCached(all, want, 15, c2)
 		assertPrivate(t, data, "Claude Code", "c-priv")
 		assertVisible(t, data, "Claude Code", "c-pub", "VISIBLE-CLAUDE")
@@ -279,7 +279,7 @@ func TestDiskCacheDropsLaterPrivate(t *testing.T) {
 	run := func() {
 		t.Helper()
 		c := newLoadCache()
-		c.disk = openDiskCache(dir, 15, "", nil)
+		c.disk = openDiskCache(dir, 15, "", nil, nil)
 		data, _ := collectCached(all, want, 15, c)
 		c.saveToDisk()
 		c.disk.wait()
@@ -353,19 +353,19 @@ func TestDiskCacheZoneDirAndValues(t *testing.T) {
 	writeClaudeHistory(t, root, 1, 2)
 	dir := filepath.Join(t.TempDir(), "cache")
 	c := newLoadCache()
-	c.disk = openDiskCache(dir, 15, "", nil)
+	c.disk = openDiskCache(dir, 15, "", nil, nil)
 	collectCached([]source.Source{&source.Claude{Root: root}}, map[string]bool{"claude": true}, 15, c)
 	c.saveToDisk()
 	c.disk.wait()
 	old := time.Local
 	time.Local = time.UTC
-	if d := openDiskCache(dir, 15, "", nil); d != nil && len(d.loaded) > 0 {
+	if d := openDiskCache(dir, 15, "", nil, nil); d != nil && len(d.loaded) > 0 {
 		t.Error("used a cache saved in another time zone")
 	}
 	time.Local = old
 	if runtime.GOOS != "windows" {
 		os.Chmod(dir, 0o755)
-		openDiskCache(dir, 15, "", nil)
+		openDiskCache(dir, 15, "", nil, nil)
 		if st, _ := os.Stat(dir); st.Mode().Perm() != 0o700 {
 			t.Errorf("cache folder left %o", st.Mode().Perm())
 		}

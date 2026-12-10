@@ -1,0 +1,2 @@
+- When `kiroku serve` doesn't save its cache (kiroku can't read its own executable, the `--prices` file can't be read, or the cache folder can't be used), it now says why in one line
+- `kiroku serve` no longer keeps in memory, for as long as it runs, the saved cache of agents or history folders it isn't reading this time (other `--sources`, an earlier `--codex-home`)

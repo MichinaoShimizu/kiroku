@@ -208,7 +208,17 @@ func (c *common) loader() ([]source.Source, func() snapshot, error) {
 				fmt.Fprintf(logw, "  %s not saving what kiroku read for a faster next start: %v\n", styleFor(logw).warn("!"), err)
 				return
 			}
-			cache.disk = openDiskCache(dir, gap, *c.prices, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f, a...) })
+			// ほかの経過と同じ logw に書く。serve は最初の読み込みのあと logw を黙らせるが、裏で書くときの失敗は出したいので、いまの書き先を取っておく
+			w := logw
+			keep := map[string]bool{} // 今回読むものだけ（collectCached と同じ選び方）
+			for _, s := range all {
+				if want[s.Family()] {
+					keep[sourceID(s)] = true
+				}
+			}
+			cache.disk = openDiskCache(dir, gap, *c.prices, keep, func(f string, a ...any) {
+				fmt.Fprintf(w, "  %s "+f, append([]any{styleFor(w).warn("!")}, a...)...)
+			})
 			if cache.disk != nil {
 				fmt.Fprintf(logw, "  %s\n", styleFor(logw).dim("saves what it reads to "+filepath.Join(dir, diskCacheFile)+" (readable only by you) for a faster next start; --no-cache turns this off"))
 			}
