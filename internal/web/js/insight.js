@@ -466,7 +466,8 @@ function skFit(svg){
   cols.forEach(ts => { const fs = parseFloat(getComputedStyle(ts[0]).fontSize) || 11, gap = fs * 1.25, off = fs * .36, bot = (+svg.dataset.bot || Infinity) - fs * .25;
     let last = -Infinity; const ys = ts.map(tx => (last = Math.max(+tx.dataset.mid + off, last + gap)));
     for (let j = ys.length - 1; j >= 0; j--) ys[j] = Math.min(ys[j], j === ys.length - 1 ? bot : ys[j + 1] - gap); // 図の下にはみ出す分は上へ戻す
-    const fits = tx => { const b = tx.getBBox(); return b.x >= +tx.dataset.lo - .5 && b.x + b.width <= +tx.dataset.hi + .5; };
+    // 左は字の大きさの 2 割まではみ出してよい（DejaVu Sans の「w」などは、字の形が書き始めより左に出る。それで「web-app」が 1 字も入らないと見ていた）
+    const fits = tx => { const b = tx.getBBox(); return b.x >= +tx.dataset.lo - .5 - fs * .2 && b.x + b.width <= +tx.dataset.hi + .5; };
     // 形は列でそろえる（名前と量と割合・名前と割合・名前だけ）。列のどれもが入る、いちばん長い形
     const nf = Math.max(0, ...ts.map(tx => skForms(tx).length)); let fi = 0;
     while (fi < nf - 1 && !ts.every(tx => { const F = skForms(tx); if (F.length) skSet(tx, F[Math.min(fi, F.length - 1)]); return fits(tx); })) fi++;

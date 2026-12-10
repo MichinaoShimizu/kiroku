@@ -192,7 +192,7 @@ async function run(env) {
     const at = () => p.evaluate(() => ["#rd", "#view"].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y + scrollY)]; }));
     const pos0 = await at();
     await view("sum");
-    check("カレンダーからサマリーを開くと、すぐサンキーの名前の後ろに札がある（隠れたまま描いた図でも、開いたときに敷く）", await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility());
+    check("カレンダーからサマリーを開くと、すぐサンキーの名前の後ろに札がある（隠れたまま描いた図でも、開いたときに敷く）", await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility({visibilityProperty: true}));
       return innerWidth <= 600 || !document.querySelector("#review .isk") || (ts.length > 0 && ts.every(x => x.previousElementSibling && x.previousElementSibling.matches("rect.skbg"))); }));
     check("内訳は初めはたたんであり、見出しの横に中のカードの名前が 1 行ある。押すと開き、開いたかは覚える。たたむ箱は 1 段だけで、消したカード（推移・使い方・ばらつき）はない", await p.evaluate(async () => {
       const wait = () => new Promise(r => setTimeout(r, 50));
@@ -734,7 +734,7 @@ async function run(env) {
       if (gn != null) check("クレジット ÷ コミットは、Git のコミットで割ると名前で言う", /per Git commit|Git コミットあたり/.test(gn), gn); }
     { // サンキーの名前と量は、色の帯に重ねない。狭い画面（600px 以下）では、図の文字の代わりに下の一覧
       const sk = await p.evaluate(() => { const f = document.querySelector("#review .isk"); if (!f) return null;
-        const ts = [...f.querySelectorAll("text.skt")].filter(x => x.checkVisibility()).map(x => x.getBoundingClientRect()), bs = [...f.querySelectorAll("path.skl")].map(x => x.getBoundingClientRect());
+        const ts = [...f.querySelectorAll("text.skt")].filter(x => x.checkVisibility({visibilityProperty: true})).map(x => x.getBoundingClientRect()), bs = [...f.querySelectorAll("path.skl")].map(x => x.getBoundingClientRect());
         const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
         const li = [...f.querySelectorAll(".sklist li")].filter(x => x.checkVisibility()).length, nodes = f.querySelectorAll("rect.skn:not(.o)").length;
         return {narrow: innerWidth <= 600, texts: ts.length, over: ts.filter(t => bs.some(b => hit(t, b))).length, overT: ts.filter((t, i) => ts.some((u, j) => j !== i && hit(t, u))).length, li, nodes}; });
@@ -1027,7 +1027,7 @@ async function run(env) {
       check("もう一度押すと元に戻る", (await st0()).on === a.on);
     }
     { // サンキーの名前は、どれもカードの地の色の札の上（色の帯に直接乗らない）
-      const lb = await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility());
+      const lb = await p.evaluate(() => { const ts = [...document.querySelectorAll("#review .isk text.skt")].filter(x => x.checkVisibility({visibilityProperty: true}));
         const bad = ts.filter(x => { const r = x.previousElementSibling; if (!r || !r.matches("rect.skbg")) return true; const a = x.getBoundingClientRect(), b = r.getBoundingClientRect(), f = getComputedStyle(r).fill;
           return !(b.left <= a.left + 1 && b.right >= a.right - 1 && b.top <= a.top + 1 && b.bottom >= a.bottom - 1) || f === "none" || /rgba\(.*, 0\)/.test(f) || +getComputedStyle(r).fillOpacity < 1; }).map(x => x.textContent);
         return {n: ts.length, bad, narrow: innerWidth <= 600}; });
@@ -1041,7 +1041,7 @@ async function run(env) {
         const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, px = x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1), all = [...svg.querySelectorAll("text.skf")];
         const ts = all.filter(x => x.getAttribute("visibility") !== "hidden"), nl = [...svg.querySelectorAll("text.skt, text.skh")];
         const out = ts.filter(x => { const b = x.getBBox(); return !b.width || b.x + b.width > +x.dataset.xmax + .5; }).map(x => x.textContent);
-        const side = [...svg.querySelectorAll("text.skt[data-lo]")].filter(x => x.getAttribute("visibility") !== "hidden").filter(x => { const b = x.getBBox(); return b.x < +x.dataset.lo - 1 || b.x + b.width > +x.dataset.hi + 1; }).map(x => x.textContent);
+        const side = [...svg.querySelectorAll("text.skt[data-lo]")].filter(x => x.getAttribute("visibility") !== "hidden").filter(x => { const b = x.getBBox(); return b.x < +x.dataset.lo - 1 - parseFloat(getComputedStyle(x).fontSize) * .2 || b.x + b.width > +x.dataset.hi + 1; }).map(x => x.textContent);
         const sk = [...svg.querySelectorAll("text.skt")], over = [];
         sk.forEach((a, i) => sk.slice(i + 1).forEach(b => { if (a.dataset.c !== b.dataset.c) return; const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.top < q.bottom - 1 && q.top < r.bottom - 1) over.push(`${a.textContent} / ${b.textContent}`); }));
         return {k: +k.toFixed(3), n: ts.length, of: all.length, small: ts.concat(nl).map(px).filter(v => v < 10.9), out, side, over, shown: ts.map(x => x.textContent)}; });
