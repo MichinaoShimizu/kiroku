@@ -34,3 +34,34 @@ func OpenRegular(path string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// ErrLink は、シンボリックリンクなので開かなかったこと（OpenRegularNoLink）。
+var ErrLink = errors.New("is a symbolic link")
+
+// OpenRegularNoLink は OpenRegular と同じだが、シンボリックリンクをたどらない（リンクそのものなら ErrLink）。
+// 調べてから開くまでの間にリンクに置きかえられても、開いたものが調べたファイルと同じかを確かめるので、リンクの先は読まない。
+func OpenRegularNoLink(path string) (*os.File, error) {
+	lst, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if lst.Mode()&os.ModeSymlink != 0 {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: ErrLink}
+	}
+	if !lst.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: ErrNotRegular}
+	}
+	f, err := openNoBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err == nil && (!st.Mode().IsRegular() || !os.SameFile(lst, st)) {
+		err = &fs.PathError{Op: "open", Path: path, Err: ErrLink}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}

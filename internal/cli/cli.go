@@ -205,7 +205,7 @@ func (c *common) loader() ([]source.Source, func() snapshot, error) {
 			}
 			dir, err := cacheDir()
 			if err != nil {
-				fmt.Fprintf(logw, "  %s not saving what kiroku read for a faster next start: %v\n", styleFor(logw).warn("!"), err)
+				fmt.Fprintf(logw, "  %s not saving what kiroku read for a faster next start: %s\n", styleFor(logw).warn("!"), termMsg(err.Error()))
 				return
 			}
 			// ほかの経過と同じ logw に書く。serve は最初の読み込みのあと logw を黙らせるが、裏で書くときの失敗は出したいので、いまの書き先を取っておく
@@ -220,7 +220,7 @@ func (c *common) loader() ([]source.Source, func() snapshot, error) {
 				fmt.Fprintf(w, "  %s "+f, append([]any{styleFor(w).warn("!")}, a...)...)
 			})
 			if cache.disk != nil {
-				fmt.Fprintf(logw, "  %s\n", styleFor(logw).dim("saves what it reads to "+filepath.Join(dir, diskCacheFile)+" (readable only by you) for a faster next start; --no-cache turns this off"))
+				fmt.Fprintf(logw, "  %s\n", styleFor(logw).dim("saves what it reads to "+termMsg(filepath.Join(dir, diskCacheFile))+" (readable only by you) for a faster next start; --no-cache turns this off"))
 			}
 		})
 		data, rep := collectCached(all, want, gap, cache)
@@ -374,8 +374,10 @@ func cmdServe(args []string) error {
 	c.persist = !*noCache
 	if *noCache {
 		removed, err := removeDiskCache()
-		if err != nil {
-			return fmt.Errorf("could not delete the saved cache of history: %w", err)
+		if errors.Is(err, errLinkedCache) { // kiroku はそこに書かないので、言うだけにして起動する
+			fmt.Fprintln(os.Stderr, "--no-cache: the cache folder "+termMsg(err.Error()))
+		} else if err != nil {
+			return fmt.Errorf("could not delete the saved cache of history: %s", termMsg(err.Error()))
 		}
 		if removed {
 			fmt.Fprintln(os.Stderr, "--no-cache: deleted the cache of history an earlier kiroku serve saved")

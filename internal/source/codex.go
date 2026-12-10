@@ -99,6 +99,10 @@ type codexFile struct {
 	reviewer              bool       // レビュー用のサブエージェント（session_meta.source.subagent が "review"）
 	copiedMeta            bool       // ほかのスレッドの session_meta（写した親のもの）があった
 	copied                []core.Obj // codexSkipMarker で、印を待っているあいだの行（印があれば捨てる）
+	first                 core.Obj   // 印を待っているあいだの、時刻のある最初の行（codexSameWrite。keep で copied に置かなくても）
+	// keep は、印を待つあいだ copied に置く行（nil ならすべて）。CodeEdits は使う行だけを置き、印のない大きなフォークで
+	// ファイル全体をメモリに置かない。
+	keep func(core.Obj) bool
 }
 
 // meta は session_meta の行を読む。最初のものがこのスレッドのもので、2 つめからは写した親のもの。最初のものなら true。
@@ -154,15 +158,20 @@ func (cf *codexFile) own(e core.Obj, handle func(core.Obj)) {
 		}
 	case codexSkipMarker:
 		if !codexOwnSettings(e, cf.id) {
-			cf.copied = append(cf.copied, e)
+			if cf.first == nil && ts(e["timestamp"]) != nil {
+				cf.first = e
+			}
+			if cf.keep == nil || cf.keep(e) {
+				cf.copied = append(cf.copied, e)
+			}
 			return
 		}
 		// レビュー用のサブエージェントは親の履歴を写さずに始め（tasks/review.rs の initial_history が None）、
 		// 自分のスレッド ID の thread_settings_applied はあとでコンパクションしたときに初めて書く。
 		// 写した親の session_meta が印より前になければ、印より前も自分の行として時刻で分ける
-		if codexSameWrite(cf.copied, e) && (!cf.reviewer || cf.copiedMeta) {
+		if codexSameWrite(cf.first, e) && (!cf.reviewer || cf.copiedMeta) {
 			// 印より前はすべて写しで、印から後は自分の行（時刻では分けない）
-			cf.skip, cf.start, cf.copied = codexSkipTime, nil, nil
+			cf.skip, cf.start, cf.copied, cf.first = codexSkipTime, nil, nil, nil
 			break
 		}
 		// 印のない古い版で作り、新しい版で再開したファイル（再開でも書く）。印より前には自分の行もあるので時刻で分ける
@@ -184,7 +193,7 @@ func (cf *codexFile) flush(handle func(core.Obj)) {
 			handle(e)
 		}
 	}
-	cf.copied = nil
+	cf.copied, cf.first = nil, nil
 }
 
 // codexSkip は、親から写した行をどう見分けるか。
@@ -206,15 +215,13 @@ func codexOwnSettings(e core.Obj, id string) bool {
 // codexCopyWindow は、写しと印を 1 回でまとめて書いたとみなす幅（秒）。
 const codexCopyWindow = 5 * 60
 
-// codexSameWrite は、印より前の行（copied）が印と一緒に書かれた写しか。Codex は写しと印を 1 回でまとめて書き、
-// 写した行の時刻も書いたときのものなので、先頭の行と印の時刻はほとんど同じになる。
+// codexSameWrite は、印より前の行が印と一緒に書かれた写しか（first は印より前の、時刻のある最初の行。なければ nil）。
+// Codex は写しと印を 1 回でまとめて書き、写した行の時刻も書いたときのものなので、先頭の行と印の時刻はほとんど同じになる。
 // 先頭の行がずっと前なら、印は古い版で作ったファイルを新しい版で再開したときのもので、その前には自分の行がある。
-func codexSameWrite(copied []core.Obj, marker core.Obj) bool {
+func codexSameWrite(first, marker core.Obj) bool {
 	t := ts(marker["timestamp"])
-	for _, e := range copied {
-		if first := ts(e["timestamp"]); first != nil {
-			return t != nil && *t-*first <= codexCopyWindow
-		}
+	if f := ts(first["timestamp"]); f != nil {
+		return t != nil && *t-*f <= codexCopyWindow
 	}
 	return true // 時刻のある行がない（時刻のない行はどのみち数えない）
 }

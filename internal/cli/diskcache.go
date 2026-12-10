@@ -75,10 +75,18 @@ func legacyCacheFile(dir string) string {
 // errLinkedCache は、キャッシュのフォルダがシンボリックリンクのとき（リンクの先はほかの人が開けるかもしれない）。
 var errLinkedCache = errors.New("is a symbolic link")
 
-// cacheFolder は dir を作り、本人だけが開けるようにする。シンボリックリンクなら何もせずにエラー。
+// errNotMine は、キャッシュのフォルダやファイルの持ち主がほかの人のとき（unix。root で動かしても、ほかの人が置いたものを使わない）。
+var errNotMine = errors.New("belongs to another user")
+
+// cacheFolder は dir を作り、本人だけが開けるようにする。シンボリックリンク・ほかの人のフォルダなら何もせずにエラー。
 func cacheFolder(dir string) error {
-	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s %w", dir, errLinkedCache)
+	if fi, err := os.Lstat(dir); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s %w", dir, errLinkedCache)
+		}
+		if !ownedByMe(fi) { // 権限を変える前に
+			return fmt.Errorf("%s %w", dir, errNotMine)
+		}
 	}
 	if err := core.PrivateDir(dir); err != nil {
 		return err
@@ -93,7 +101,38 @@ func cacheFolder(dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a folder", dir)
 	}
+	if !ownedByMe(fi) {
+		return fmt.Errorf("%s %w", dir, errNotMine)
+	}
 	return nil
+}
+
+// legacyKind は、前の場所の serve-cache（legacyCacheFile）が何か: ふつうのファイルなら読んでよく、消してよい。
+// シンボリックリンクは読まず（リンクの先はほかの人のものかもしれない）、リンクそのものだけを消す。
+// フォルダなどほかのものと、ほかの人のものは kiroku が書いたものではないので、読まず、消さない。
+func legacyKind(p string) (regular, link bool) {
+	fi, err := os.Lstat(p)
+	if err != nil || !ownedByMe(fi) {
+		return false, false
+	}
+	return fi.Mode().IsRegular(), fi.Mode()&os.ModeSymlink != 0
+}
+
+// removeLegacy は、前の場所の serve-cache を消す（自分のふつうのファイルか、シンボリックリンクそのものだけ）。消したら true。
+func removeLegacy(p string) (bool, error) {
+	if p == "" {
+		return false, nil
+	}
+	if regular, link := legacyKind(p); !regular && !link {
+		return false, nil
+	}
+	if err := os.Remove(p); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // ファイルは 1 つの gob の流れで、diskHeader のあとに diskShardMsg が続き、Last の印で終わる。
@@ -161,6 +200,8 @@ type diskCache struct {
 	next    func() (*diskFile, error)
 	gen     int // remove のたびに増やす（消す前に作り始めた中身を、あとから置かない）
 	wg      sync.WaitGroup
+
+	legacyWarned bool // 前の場所の写しを消せなかったと知らせた
 }
 
 // buildHash は、いま動いている kiroku の実行ファイルの SHA-256。わからなければ空（残した結果を使わない）。
@@ -225,7 +266,9 @@ func openDiskCache(dir string, gap int, prices string, keep map[string]bool, log
 	}
 	loaded, memos, err := d.readFile(d.path)
 	if errors.Is(err, os.ErrNotExist) && d.legacy != "" {
-		loaded, memos, err = d.readFile(d.legacy)
+		if regular, _ := legacyKind(d.legacy); regular { // リンクはたどらない（消すのはリンクそのもの）。フォルダなどは kiroku のものではない
+			loaded, memos, err = d.readFile(d.legacy)
+		}
 	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) && logf != nil {
@@ -244,8 +287,9 @@ func (d *diskCache) read() (map[string]*sourceCache, map[string]map[string][]byt
 }
 
 // readFile は read と同じことを path から読む（前の場所の serve-cache も読むため）。
+// シンボリックリンクはたどらず、unix ではほかの人が開ける・ほかの人のファイルは使わない。
 func (d *diskCache) readFile(path string) (map[string]*sourceCache, map[string]map[string][]byte, error) {
-	f, err := core.OpenRegular(path)
+	f, err := core.OpenRegularNoLink(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -256,6 +300,9 @@ func (d *diskCache) readFile(path string) (map[string]*sourceCache, map[string]m
 	}
 	if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 		return nil, nil, errors.New("the file is readable by other users")
+	}
+	if !ownedByMe(st) {
+		return nil, nil, errors.New("the file " + errNotMine.Error())
 	}
 	if st.Size() > diskCacheMax {
 		return nil, nil, errors.New("the file is too large")
@@ -561,10 +608,10 @@ func (d *diskCache) write(df *diskFile, gen int) error {
 	if err := os.Rename(name, d.path); err != nil {
 		return err
 	}
-	if d.legacy != "" { // 前の場所の写しは、新しい場所に書けたら消す
-		if err := os.Remove(d.legacy); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	// 前の場所の写しは、新しい場所に書けたら消す（ふつうのファイルかリンクそのものだけ）。消せなくても書けてはいるので、別に知らせる（1 回だけ）
+	if _, err := removeLegacy(d.legacy); err != nil && !d.legacyWarned && d.logf != nil {
+		d.legacyWarned = true
+		d.logf("could not delete the cache of history an earlier kiroku saved (%s)\n", termMsg(err.Error()))
 	}
 	return nil
 }
@@ -577,13 +624,15 @@ func (d *diskCache) remove() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.gen++
-	for _, p := range []string{d.path, d.legacy} {
-		if p == "" {
-			continue
+	if linkedFolder(filepath.Dir(d.path)) { // あとからリンクにされたフォルダの先は消さない（そこには書いていない）
+		if d.logf != nil {
+			d.logf("could not delete the cache of history (%s)\n", termMsg(filepath.Dir(d.path)+" "+errLinkedCache.Error()))
 		}
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) && d.logf != nil {
-			d.logf("could not delete the cache of history (%s)\n", termMsg(err.Error()))
-		}
+	} else if err := os.Remove(d.path); err != nil && !errors.Is(err, os.ErrNotExist) && d.logf != nil {
+		d.logf("could not delete the cache of history (%s)\n", termMsg(err.Error()))
+	}
+	if _, err := removeLegacy(d.legacy); err != nil && d.logf != nil {
+		d.logf("could not delete the cache of history (%s)\n", termMsg(err.Error()))
 	}
 }
 
@@ -597,21 +646,27 @@ func removeDiskCache() (bool, error) {
 		}
 		return false, nil
 	}
-	removed := false
-	for _, p := range []string{filepath.Join(dir, diskCacheFile), legacyCacheFile(dir)} {
-		if p == "" {
-			continue
-		}
-		err := os.Remove(p)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return removed, err
-		}
-		removed = true
+	removed, err := removeLegacy(legacyCacheFile(dir))
+	if err != nil {
+		return removed, err
 	}
-	return removed, nil
+	if linkedFolder(dir) { // リンクの先は kiroku が書いた場所ではない（cacheFolder が書かない）ので、たどって消さない
+		return removed, fmt.Errorf("%s %w; not deleting anything through it", dir, errLinkedCache)
+	}
+	err = os.Remove(filepath.Join(dir, diskCacheFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return removed, nil
+	}
+	if err != nil {
+		return removed, err
+	}
+	return true, nil
+}
+
+// linkedFolder は、dir がシンボリックリンクか。
+func linkedFolder(dir string) bool {
+	fi, err := os.Lstat(dir)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
 // emptyMarks は v の中の、gob が送らずに nil に戻すもの（空の nil ではないスライスとマップ、ゼロの値を指すポインタ）の場所を

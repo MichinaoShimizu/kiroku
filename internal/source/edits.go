@@ -53,7 +53,7 @@ func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 	last := 0.0 // 時刻のない行（Kiro CLI V2 の応答）は、直前の時刻（その回の依頼）に置く
 	stem := stemOf(path)
 	claudeCopies := newEditOrigins(path)
-	cf := &codexFile{path: path} // Codex: 親から写した行を見分ける（LoadUnit と同じ）
+	cf := newEditCodexFile(path) // Codex: 親から写した行を見分ける（LoadUnit と同じ）
 	codex := func(e core.Obj) {
 		if core.Str(e["type"]) != "response_item" {
 			return
@@ -159,14 +159,21 @@ func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 // editOrigins は、CodeEdits が Claude Code の写した行を見分けるための originCheck（Claude.LoadUnit と同じ突き合わせ）。
 // 元の会話のファイルは、同じフォルダの <ID>.jsonl と <ID>.jsonl.zst（kiroku archive のコピー）だけを探す
 // （CodeEdits はファイル 1 つから読むので、Units の一覧はない）。元の会話がない・読めない・その行がないときは数える。
+// 押すたびに読み、読んだものを覚えておかないので、元の会話のファイルは合わせて maxEditOriginBytes までしか読まない
+// （使い切ったら、残りの元の会話はないものとして数える）。シンボリックリンクはたどらない（ふつうのファイルだけ。
+// 履歴の場所の外を指すリンクの先を、写した行があるかどうかで確かめられないように）。
 type editOrigins struct {
 	dir   string
 	o     claudeOrigins
 	check *originCheck
 }
 
+// maxEditOriginBytes は、/edits を 1 回押したときに読む元の会話のファイルの合計（.zst はほどいたあと。テストで小さくする）。
+var maxEditOriginBytes = int64(64 << 20)
+
 func newEditOrigins(path string) *editOrigins {
 	eo := &editOrigins{dir: filepath.Dir(path)}
+	eo.o.noLinks, eo.o.limited, eo.o.budget = true, true, maxEditOriginBytes
 	eo.o.index = map[string][]string{}
 	eo.check = &originCheck{o: &eo.o, sets: map[string][]map[uint64]struct{}{}, found: map[string]bool{}, stamps: map[string]string{}}
 	return eo
@@ -182,7 +189,8 @@ func (eo *editOrigins) copied(e core.Obj, stem string) bool {
 	if _, ok := eo.o.index[from]; !ok {
 		var files []string
 		for _, ext := range []string{".jsonl", ".jsonl.zst"} {
-			if f := filepath.Join(eo.dir, from+ext); isFile(f) {
+			// リンクでない、ふつうのファイルだけ。読む分を使い切ったら、ないものとする
+			if f := filepath.Join(eo.dir, from+ext); eo.o.budget > 0 && isRegularNoLink(f) {
 				files = append(files, f)
 			}
 		}
@@ -190,6 +198,30 @@ func (eo *editOrigins) copied(e core.Obj, stem string) bool {
 	}
 	eo.o.mu.Unlock()
 	return eo.check.copied(e, stem)
+}
+
+// newEditCodexFile は、CodeEdits が Codex の写した行を見分ける codexFile。印（thread_settings_applied）を待つ間は、
+// 使う行（codexEditLine）だけを置く（印のない大きなフォークで、ファイル全体をメモリに置かない）。
+func newEditCodexFile(path string) *codexFile {
+	return &codexFile{path: path, keep: codexEditLine}
+}
+
+// codexEditLine は、CodeEdits が Codex の行のうち使うもの（編集のツールの呼び出しと、その結果）か。
+func codexEditLine(e core.Obj) bool {
+	if core.Str(e["type"]) != "response_item" {
+		return false
+	}
+	switch core.Str(core.Map(e["payload"])["type"]) {
+	case "function_call", "custom_tool_call", "local_shell_call", "function_call_output", "custom_tool_call_output":
+		return true
+	}
+	return false
+}
+
+// isRegularNoLink は、p がシンボリックリンクでない、ふつうのファイルか。
+func isRegularNoLink(p string) bool {
+	st, err := os.Lstat(p)
+	return err == nil && st.Mode().IsRegular()
 }
 
 // CodeEditFile は、CodeEdits が読める履歴ファイルか（JSONL。SQLite は CodeEditsSQLite）。
