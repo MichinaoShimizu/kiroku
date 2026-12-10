@@ -1,8 +1,8 @@
 // upstream は、kiroku が履歴を読むエージェントの最新の版を公開の情報から取ってきて、docs/upstream/agents.md に書く。
 // 週 1 回のワークフロー（.github/workflows/upstream.yml）が控えと比べ、変わっていたら issue を立てる
 // （新しい版で履歴の形が変わっていないかを /source-audit で調べるきっかけ）。kiroku 本体は使わない。
-// Dependabot が追わない、ワークフローで版を固定した道具（staticcheck・govulncheck・syft・GoReleaser）も、固定した版と
-// 最新の版を並べて書く（新しい版が出れば同じ issue で知らせる。上げるのは手で）。
+// Dependabot が追わない、ワークフローで版を固定した道具（staticcheck・govulncheck・syft・GoReleaser）と、go.mod の toolchain 行で
+// 固定した Go も、固定した版と最新の版を並べて書く（新しい版が出れば同じ issue で知らせる。上げるのは手で）。
 //
 // 取ってくるものはネットワークからの信用できない文字なので、版の形（数字と点、決まった長さ）だけを受け取り、
 // それ以外は書かずに失敗する（形が変わったら、ワークフローの失敗として知らせる）。
@@ -37,12 +37,24 @@ type agent struct {
 // workflows は、道具の版を固定しているワークフロー（リポジトリの根からの場所）。
 var workflows = []string{".github/workflows/ci.yml", ".github/workflows/release.yml"}
 
-// tool は、ワークフローで版を固定している道具。pinned はワークフローの文から固定した版を取り出す。
+// goMod は、Go の toolchain を固定しているファイル（CI とリリースの setup-go は go-version-file: go.mod でこれを使う）。
+const goMod = "go.mod"
+
+// tool は、版を固定している道具。pinned は files（なければ workflows）の文から固定した版を取り出す。
 type tool struct {
 	name, source string
 	shape        *regexp.Regexp // 版の形（先頭の v を除いたもの）。ワークフローとネットワークのどちらの文字も、これに合うものだけを受け取る
 	pinned       func(text string) []string
 	fetch        func(*http.Client) (string, error)
+	files        []string
+}
+
+// pinFiles は t の版を固定しているファイル。
+func (t tool) pinFiles() []string {
+	if t.files != nil {
+		return t.files
+	}
+	return workflows
 }
 
 var (
@@ -51,11 +63,54 @@ var (
 
 func tools() []tool {
 	return []tool{
-		{"staticcheck", "GitHub dominikh/go-tools (latest release)", yearly, goRunPin("honnef.co/go/tools/cmd/staticcheck"), githubLatestShape("dominikh/go-tools", yearly)},
-		{"govulncheck", "proxy.golang.org golang.org/x/vuln (@latest)", semver, goRunPin("golang.org/x/vuln/cmd/govulncheck"), proxyLatest("golang.org/x/vuln")},
-		{"syft", "GitHub anchore/syft (latest release)", semver, stepPin("anchore/sbom-action/download-syft@", "syft-version"), githubLatestShape("anchore/syft", semver)},
-		{"GoReleaser", "GitHub goreleaser/goreleaser (latest release)", semver, stepPin("goreleaser/goreleaser-action@", "version"), githubLatestShape("goreleaser/goreleaser", semver)},
+		{"staticcheck", "GitHub dominikh/go-tools (latest release)", yearly, goRunPin("honnef.co/go/tools/cmd/staticcheck"), githubLatestShape("dominikh/go-tools", yearly), nil},
+		{"govulncheck", "proxy.golang.org golang.org/x/vuln (@latest)", semver, goRunPin("golang.org/x/vuln/cmd/govulncheck"), proxyLatest("golang.org/x/vuln"), nil},
+		{"syft", "GitHub anchore/syft (latest release)", semver, stepPin("anchore/sbom-action/download-syft@", "syft-version"), githubLatestShape("anchore/syft", semver), nil},
+		{"GoReleaser", "GitHub goreleaser/goreleaser (latest release)", semver, stepPin("goreleaser/goreleaser-action@", "version"), githubLatestShape("goreleaser/goreleaser", semver), nil},
+		{"Go", "go.dev/dl (latest stable release)", semver, toolchainPin, goLatest, []string{goMod}},
 	}
+}
+
+var toolchainLine = regexp.MustCompile(`(?m)^toolchain\s+go(\S+)\s*$`)
+
+// toolchainPin は go.mod の「toolchain go1.26.12」の版。
+func toolchainPin(text string) []string {
+	var out []string
+	for _, m := range toolchainLine.FindAllStringSubmatch(text, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// goLatest は go.dev/dl の最新の安定版の Go。
+func goLatest(c *http.Client) (string, error) {
+	b, err := get(c, "https://go.dev/dl/?mode=json")
+	if err != nil {
+		return "", err
+	}
+	return goVersion(b)
+}
+
+// goVersion は go.dev/dl/?mode=json（[{"version":"go1.27.5","stable":true,...}]）の最初の安定版（1.27.5）。版の形でなければ失敗する。
+func goVersion(b []byte) (string, error) {
+	var rs []struct {
+		Version string `json:"version"`
+		Stable  bool   `json:"stable"`
+	}
+	if err := json.Unmarshal(b, &rs); err != nil {
+		return "", err
+	}
+	for _, r := range rs {
+		if !r.Stable {
+			continue
+		}
+		v := strings.TrimPrefix(r.Version, "go")
+		if !semver.MatchString(v) {
+			return "", fmt.Errorf("unexpected Go version %q", r.Version)
+		}
+		return v, nil
+	}
+	return "", errors.New("no stable Go release listed")
 }
 
 // goRunPin は「go run <pkg>@<版>」の版。
@@ -90,7 +145,7 @@ func stepPin(prefix, key string) func(string) []string {
 	}
 }
 
-// pinnedVersions は、ワークフローの文 texts で固定した t の版（先頭の v を除き、重なりなし、出てきた順）。
+// pinnedVersions は、t.pinFiles() の文 texts で固定した t の版（先頭の v を除き、重なりなし、出てきた順）。
 // 見つからない・版の形でないものがあれば失敗する（ワークフローの書き方が変わったら知らせる）。
 func pinnedVersions(t tool, texts []string) ([]string, error) {
 	var out []string
@@ -106,7 +161,7 @@ func pinnedVersions(t tool, texts []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s: no pinned version found in %s", t.name, strings.Join(workflows, ", "))
+		return nil, fmt.Errorf("%s: no pinned version found in %s", t.name, strings.Join(t.pinFiles(), ", "))
 	}
 	return out, nil
 }
@@ -141,7 +196,7 @@ func proxyVersion(b []byte) (string, error) {
 func toolsTable(ts []tool, pinned [][]string, latest []string) string {
 	var b strings.Builder
 	b.WriteString("\n## Tools pinned in the workflows\n\n")
-	b.WriteString("Dependabot does not track these. Pinned is read from `.github/workflows/ci.yml` and `release.yml`; when Latest is newer, bump the pin there by hand (`tools/check.sh` reads staticcheck and govulncheck from `ci.yml`) and update Pinned here.\n\n")
+	b.WriteString("Dependabot does not track these. Pinned is read from `.github/workflows/ci.yml` and `release.yml` (Go from the `toolchain` line of `go.mod`); when Latest is newer, bump the pin there by hand (`tools/check.sh` reads staticcheck and govulncheck from `ci.yml`) and update Pinned here.\n\n")
 	b.WriteString("| Tool | Pinned | Latest | Source |\n|---|---|---|---|\n")
 	for i, t := range ts {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", t.name, strings.Join(pinned[i], ", "), latest[i], t.source)
@@ -189,19 +244,19 @@ func main() {
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", a.name, v, a.source)
 	}
-	var texts []string
-	for _, w := range workflows {
-		t, err := os.ReadFile(w)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		texts = append(texts, string(t))
-	}
 	ts := tools()
 	pinned := make([][]string, len(ts))
 	latest := make([]string, len(ts))
 	for i, t := range ts {
+		var texts []string
+		for _, f := range t.pinFiles() {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			texts = append(texts, string(b))
+		}
 		p, err := pinnedVersions(t, texts)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
