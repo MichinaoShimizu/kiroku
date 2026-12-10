@@ -721,6 +721,23 @@ func TestCodexTurnTiming(t *testing.T) {
 	}
 }
 
+// 新しい版は応答ごとのモデル（token_usage_record の model）を書き、料金はそのモデルで数える。直後の token_count の
+// model_context_window も同じモデルの分として覚え、「長い会話」の目安（CtxWindow）がそのモデルで引けるようにする。
+func TestCodexContextWindowByRecordModel(t *testing.T) {
+	home := t.TempDir()
+	usage := `{"input_tokens":140000,"cached_input_tokens":0,"output_tokens":2000,"reasoning_output_tokens":0,"total_tokens":142000}`
+	writeCodex(t, home, "thr-step",
+		`{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"thr-step","timestamp":"2026-10-06T00:00:00.000Z","cwd":"/Users/me/web"}}`,
+		`{"timestamp":"2026-10-06T00:00:01.000Z","type":"turn_context","payload":{"model":"gpt-6-sol"}}`,
+		`{"timestamp":"2026-10-06T00:00:10.000Z","type":"event_msg","payload":{"type":"user_message","message":"直して"}}`,
+		`{"timestamp":"2026-10-06T00:00:20.000Z","type":"token_usage_record","payload":{"thread_id":"thr-step","response_id":"r1","model":"gpt-6-sol-mini","usage":`+usage+`}}`,
+		`{"timestamp":"2026-10-06T00:00:20.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":`+usage+`,"last_token_usage":`+usage+`,"model_context_window":272000},"rate_limits":null}}`,
+	)
+	if w := load(t, &Codex{Home: home})[0].Finish(15).CtxWindow; w != 272000 {
+		t.Errorf("ctxWindow = %v, want 272000（応答のモデルで引く）", w)
+	}
+}
+
 // コンテキストの使用率は Codex の表示と同じく (last.total_tokens - 12000) / (上限 - 12000)。
 // あふれたあとに Codex が書く token_count（total が上限と同じで、ほかは 0）は 100% とし、応答には数えない。
 func TestCodexContextUsage(t *testing.T) {

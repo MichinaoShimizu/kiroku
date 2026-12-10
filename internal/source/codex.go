@@ -621,6 +621,10 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			}
 		}
 		var lastTotal float64 = -1
+		// recModel は、直前の token_usage_record のモデル（応答ごとに選んだモデル）。Codex は応答ごとに token_usage_record を
+		// 書いてから token_count を書くので、次の token_count の model_context_window はこのモデルの分として覚える
+		// （料金と同じモデルで引けるように）。使ったら空にする
+		recModel := ""
 		var lastInfo, lastLimits, lastLast string // lastLast: 前の token_count の last_token_usage
 		var prevTotal core.Tokens
 		records := map[string]bool{}
@@ -672,8 +676,12 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 					if info == nil {
 						return
 					}
+					model := cf.model
+					if recModel != "" {
+						model, recModel = recModel, ""
+					}
 					if w := core.NumOr0(info["model_context_window"]); w > 0 {
-						cf.windows[cf.model] = max(cf.windows[cf.model], w)
+						cf.windows[model] = max(cf.windows[model], w)
 					}
 					raw, _ := json.Marshal(info)
 					total := core.NumOr0(core.Get(info, "total_token_usage", "total_tokens"))
@@ -792,6 +800,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 				if m := core.Str(p["model"]); m != "" {
 					model = m
 				}
+				recModel = model
 				fromRecords = append(fromRecords, codexEvent(t, model, cf.tier, codexTokens(p["usage"]), true))
 				recordMeas = append(recordMeas, codexMeasures(t, core.Map(p["usage"]), 0)...)
 			case "response_item":
