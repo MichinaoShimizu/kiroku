@@ -1,1 +1,0 @@
-- Kiro Crew usage limit hits show when the limit resets, in your time zone, when Crew recorded it (`meta.reset_at`, Crew 0.14.0 and later, written only when the error message had a reset clause Crew could read)

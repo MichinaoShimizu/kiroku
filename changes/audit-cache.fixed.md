@@ -1,3 +1,0 @@
-- When `kiroku serve` doesn't save its cache (kiroku can't read its own executable, the `--prices` file can't be read, or the cache folder can't be used), it now says why in one line
-- `kiroku serve` no longer keeps in memory, for as long as it runs, the saved cache of agents or history folders it isn't reading this time (other `--sources`, an earlier `--codex-home`)
-- A folder named `serve-cache` in `$KIROKU_CACHE_DIR` is left alone: `kiroku serve` no longer reports "could not save the cache" at every save when the folder isn't empty, or deletes it when it is empty; failing to delete an earlier build's `serve-cache` is reported on its own, once

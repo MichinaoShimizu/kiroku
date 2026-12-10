@@ -1,1 +1,0 @@
-- `/edits` in `kiroku serve` (Code changes) needs the key, takes only a session ID and reads only that session's history file under the same location check as `/history` (Kiro CLI SQLite: that conversation only, read-only, the ID passed as an SQL argument). It answers 404 for Kiro Crew incognito and temporary conversations, and the view shows diffs as text, never as HTML
