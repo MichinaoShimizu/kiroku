@@ -930,6 +930,44 @@ func TestKiroCrewTaskRunnerRows(t *testing.T) {
 	}
 }
 
+// 0.14.0 より前の Crew は、backend の穴埋めの文「(No assistant response was recorded …)」をモデルがくり返したものを
+// assistant の行として書いた（messaging/alternation_echo.py の is_stored_echo_row）。応答に数えない。
+// 後ろにモデル自身の文が続く行と、variants や file_changes のある行は応答のまま。
+func TestKiroCrewAlternationEchoRows(t *testing.T) {
+	kiro, crew := t.TempDir(), t.TempDir()
+	writeFiles(t, kiro, map[string]string{"sessions/cli/.keep": ""})
+	writeFiles(t, crew, map[string]string{
+		"sessions/slack_C1_9.jsonl": `{"_type": "metadata", "title": "相談"}
+{"role": "user", "content": "一", "ts": "2026-09-29T09:00:00+00:00"}
+{"role": "assistant", "content": "(No assistant response was recorded for the preceding turn. This placeholder keeps roles alternating.)", "ts": "2026-09-29T09:01:00+00:00"}
+{"role": "user", "content": "二", "ts": "2026-09-29T09:10:00+00:00"}
+{"role": "assistant", "content": "  (No assistant response was recorded.)\n", "ts": "2026-09-29T09:11:00+00:00"}
+{"role": "user", "content": "三", "ts": "2026-09-29T09:20:00+00:00"}
+{"role": "assistant", "content": "(No assistant response was recorded.) 直しました", "ts": "2026-09-29T09:21:00+00:00"}
+{"role": "user", "content": "四", "ts": "2026-09-29T09:30:00+00:00"}
+{"role": "assistant", "content": "(No assistant response was recorded.)", "variants": ["別の答え"], "ts": "2026-09-29T09:31:00+00:00"}
+{"role": "user", "content": "五", "ts": "2026-09-29T09:40:00+00:00"}
+{"role": "assistant", "content": "(No assistant response was recorded.)", "meta": {"file_changes": [{"path": "a.go"}]}, "ts": "2026-09-29T09:41:00+00:00"}
+`,
+	})
+	b := find(load(t, &KiroCLI{Home: kiro, CrewHome: crew}), "crew:slack_C1_9")
+	if b == nil {
+		t.Fatal("crew:slack_C1_9 がない")
+	}
+	var got []string
+	for _, p := range b.Finish(15).Prompts {
+		r := ""
+		if p.Reply != nil {
+			r = p.Reply.Text
+		}
+		got = append(got, p.Text+"="+r)
+	}
+	want := "一=|二=|三=(No assistant response was recorded.) 直しました|四=(No assistant response was recorded.)|五=(No assistant response was recorded.)"
+	if strings.Join(got, "|") != want {
+		t.Errorf("依頼と応答 = %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
 // 会話キーのファイル名は Crew の _safe_key（Python の re.sub(r"[^\w\-.]", "_", key)。\w は Unicode の文字・数字と _）と同じにする。
 // どんなキーでも sessions/ の外を指さず、glob の特別な文字も残さない。
 func TestCrewSafeKey(t *testing.T) {

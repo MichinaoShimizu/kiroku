@@ -1093,6 +1093,48 @@ type crewRow struct {
 	rawTS   string // ts の値をそのまま（mid のない行を見分けるため。crewRowSet）
 	// hidden は、中身を出さない行（今の会話より前に同じ名前で退避された記録の行。crewEarlierRow）。数と時刻だけを使う
 	hidden bool
+	// echo は、backend の穴埋めの文だけの assistant の行（crewEchoRow）。応答ではない
+	echo bool
+}
+
+// crewEchoText は、backend が役の交代を保つために入れる穴埋めの文「(No assistant response was recorded …)」だけの文
+// （Crew の messaging/alternation_echo.py の OPENER と _ECHO_RE）。モデルが次のターンの頭でこれをくり返し、
+// 0.14.0 より前の Crew はそれを assistant の行として記録に書いた。後ろにモデル自身の文が続く行は応答のまま。
+var crewEchoText = regexp.MustCompile(`^\s*\(No assistant response was recorded[^()]*\)\s*$`)
+
+// crewEchoRow は、行が穴埋めの文だけの assistant の行か（alternation_echo.py の is_stored_echo_row と同じ: content が文で、
+// variants も meta.file_changes もない）。Crew 自身もこの行を応答・プレビュー・未読に数えない（0.14.2 の CHANGELOG）。
+func crewEchoRow(e core.Obj) bool {
+	content, ok := e["content"].(string)
+	if core.Str(e["role"]) != "assistant" || !ok || !crewEchoText.MatchString(content) {
+		return false
+	}
+	switch v := e["variants"].(type) { // Python の「not row.get("variants")」と同じく、空の値だけを「ない」とする
+	case nil:
+	case []any:
+		if len(v) > 0 {
+			return false
+		}
+	case map[string]any:
+		if len(v) > 0 {
+			return false
+		}
+	case string:
+		if v != "" {
+			return false
+		}
+	case bool:
+		if v {
+			return false
+		}
+	case float64:
+		if v != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return len(core.List(core.Map(e["meta"])["file_changes"])) == 0
 }
 
 // crewMeta は Crew の会話の記録のメタデータ（1 行目）。
@@ -1387,6 +1429,7 @@ func readCrewTranscript(path string, errs *fileErrs) (meta crewMeta, rows []crew
 		r.human, _ = m["human"].(bool) // Crew と同じく true だけ（"true" や 1 は数えない）
 		r.mid, _ = m["mid"].(string)   // Crew と同じく空でない文字列だけ（row_mid）
 		r.kind, _ = m["kind"].(string)
+		r.echo = crewEchoRow(e)
 		if at, ok := m["reset_at"].(string); ok { // Crew は UTC の ISO 8601 の文字列で書く。ほかの形（数など）は読まない
 			r.resetAt, _ = core.ParseTS(at)
 		}
@@ -1439,7 +1482,9 @@ func addCrewRows(s *core.Builder, rows []crewRow) {
 			}
 		case r.role == "assistant":
 			s.Agent(r.t)
-			s.Reply(r.t, "", r.text)
+			if !r.echo { // 穴埋めの文だけの行は応答に数えない
+				s.Reply(r.t, "", r.text)
+			}
 		default: // tool / tool_call / tool_result など
 			s.Agent(r.t)
 		}
