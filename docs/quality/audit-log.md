@@ -79,6 +79,24 @@ Fixed in this PR:
 - G: the `time.Local` race (TestMain sets it once; TestServeLive waits for closed connections); `exec sleep` in the fake gh (3.3 s → 0.3 s); tests for the disk cache memo round trip, save throttling and removal during a write, `restoreEmpty`, `cacheDir`, `codexNewer`, origin eviction, `codeedit.go` and `ResultFailed`; unused `prTag`, `style.mark`, `githubVersion` removed; "Only the first edits are shown" once.
 - H/I: Go 1.26.12, syft 1.57.2, GoReleaser 2.20.5; tools/upstream also reports the Go toolchain (go.mod against go.dev); development.md lists `prs.go` and `prs.js`.
 
+`/pre-pr` on the fixes: `hostile-tester` found no cross-user read, command or script injection. Its five low findings were all in new code, and all are fixed with tests:
+- `/edits` re-read fork origin files on every click (now at most 64 MiB per request)
+- a Codex fork without a marker buffered the whole file (now only edit lines are kept)
+- origin files were read through symbolic links (now regular files only, and SECURITY.md says it reads them)
+- `--no-cache` deleted through a linked `kiroku` folder, and a linked legacy `serve-cache` was read
+- a misleading save error for a legacy folder, and the cache path printed without `termMsg`
+
+It also added an owner check: on Unix, the cache file and folder must be the user's own.
+
+`user-tester` found that this PR's 11 px minimum had hidden every Sankey band label (a regression). Labels now fall back to shorter forms (7 of 12 shown at 1440, against 11 at 8 px before), and node names and headings are 11 px too. It also found:
+- credit hits still called "the usage limit" on the calendar mark, with nested parentheses in Session Metrics and two different joins in Worth a look
+- the reset sentence used for weeks with both kinds of hit
+- an English Long conversations threshold that read like a cap
+- search status left after Esc
+- a larger Code changes button
+
+All are fixed with tests.
+
 ### Open items
 Resolved from 2026-11-25: whether KAS `messages.jsonl` has `usage_summary` (still not directly confirmed, but Crew reaches KAS through `kiro-cli acp --agent-engine v3` and its turn frames carry the same fields; kept as E5-KAS below); `acp_session_id` of subagents sharing a runtime (each opens its own ACP session: no change needed); the phone chip-row hint (confirmed working); smoke.mjs `pause()` waits (G listed the ones that can wait on a condition, below); GPT-5.6 Sol price (#598).
 
@@ -91,13 +109,14 @@ Still open:
 - G-10: the disk cache key uses TZ, zone abbreviation and offset, so two zones that share both now (Denver and Phoenix in winter) reuse each other's cache. Due: next code run
 - G (carried): about 40 `pause()` waits in smoke.mjs can wait on a condition (`#md` open, `#rd` text, `#mode` pressed, `body.dataset.view`, `#calfold`, `[data-skm]`); the negative checks need a render counter. Due: next code run
 - B L6 (PR page cards at 1000 px are half empty), L7 (view switches add no browser history entry); C 10 (PR page and Code changes wording); decides: maintainer
+- From `/pre-pr`: credit hits use the hourglass icon of a limit that resets; the Japanese "Copy as Markdown" keeps English event lines (as the review prompt does); five thin Sankey bands have no label at 1440. Decides: maintainer
 - GoReleaser 2.20.6 (released today) and Go 1.27 (a new minor version): next supply run
 - Carried unchanged: E5 Claude Code resumed cost-state, E7 known approximations, the reports grader items, the Go-side native metric labels, I-3 required checks (decided 2026-11-25)
 
 ### Loop
 | Run | Findings (certain) | Fixed | Median days to fix | Open items | Overdue | Previous items resolved |
 |---|---|---|---|---|---|---|
-| 2026-12-10 full | 47 | 47 | 0 (same day; PR open) | 10 groups | 0 | 5 of 8 |
+| 2026-12-10 full | 47 (+14 in /pre-pr) | 47 (+14) | 0 (same day; PR open) | 10 groups | 0 | 5 of 8 |
 | 2026-11-25 full (check, then fixed) | 56 (+25 in /pre-pr) | 56 (+25) | 0 (same day; PR open) | 4 groups | 0 (Sol price due 12-01) | 2 of 14 (+1 partly) |
 
 ### Next time
