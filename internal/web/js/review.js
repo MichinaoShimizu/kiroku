@@ -3,9 +3,13 @@
 // c: 前払いのクレジットが尽きた上限（Claude Code の "Credit balance is too low"。limitCredit に時刻がある）。待っても解除されないので、解除の時刻は持たない
 function limitHits(ws, we){ const H = []; DATA.forEach(s => (s.limits || []).forEach((t, i) => { if (t >= ws && t < we){ const c = limitCredit(s, t); H.push({t, s, c, r: c ? "" : limitReset(s, i)}); } })); return H.sort((a,b) => a.t - b.t); }
 const limitCredit = (s, at) => (s.limitCredit || []).includes(at);
-// limitAt は、上限に当たった時刻と、その横に添える一言（クレジットが尽きた・解除の時刻）。rs は解除の時刻の文の形（"{time} (resets {r})" の訳）
-const limitAt = (h, rs = t("{time} (resets {r})")) => { const time = `${md(h.t)} ${hm(h.t)}`;
-  return h.c ? `${time} · ${t("Credit balance ran out (add credits)")}` : h.r ? fillEn(rs, {time, r: h.r}) : time; };
+// limitAt は、上限に当たった時刻と、その横に「·」で添える一言（クレジットが尽きた・解除の時刻）。どちらも同じ形で（「18:07 · resets 21:00」「11:12 · Credit balance ran out (add credits)」）
+const limitAt = h => { const time = `${md(h.t)} ${hm(h.t)}`;
+  return h.c ? `${time} · ${t("Credit balance ran out (add credits)")}` : h.r ? `${time} · ${t("resets {r}", {r: h.r})}` : time; };
+// limitWhy は、Worth a look の上限の「なぜ大事か」。クレジットが尽きただけなら、待っても戻らないので足すことだけを、ふつうの上限と混ざるなら両方を言う
+const limitWhy = H => H.every(h => h.c) ? "The prepaid credit balance ran out, so work stops until credits are added; it does not reset by waiting"
+  : H.some(h => h.c) ? "Hitting a limit stops your work until it resets, or until credits are added. The cause is often in how you worked just before"
+  : "Hitting a limit stops your work until it resets. The cause is often in how you worked just before";
 /* 期間 [ws, we) のコンパクション（会話を要約して文脈を空けた）の時刻と、そのセッション */
 function compactionsOf(ws, we){ const C = []; DATA.forEach(s => (s.compactions || []).forEach(t => { if (t >= ws && t < we) C.push({t, s}); })); return C.sort((a,b) => a.t - b.t); }
 /* i 番目のコンパクションが自動か手動か（わからなければ ""）。履歴の値はそのまま出さず、決まった言葉にする */
@@ -200,8 +204,6 @@ function spark(k, plain){ // 8 期間の推移（記録のない期間は飛ば�
   return `<span class="spark"><span class="sr">${esc(txt)}</span><span class="spk" aria-hidden="true"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><polyline points="${line}"/>${pts.map((p, i) => p.v == null ? "" : `<circle class="pt" cx="${x(i)}" cy="${y(p.v)}" r="1.6"/>`).join("")}${pts[SPN].v != null ? `<circle${part ? ' class="part"' : ""} cx="${x(SPN)}" cy="${y(pts[SPN].v)}" r="2.6"/>` : ""}${hits}</svg><span class="ends"><span>${sl(f0)}${pts[f0].mid ? esc(insMidL()) : ` ${fmtM(k, pts[f0].v)}`}</span><span>${sl(SPN)}${part ? esc(t(" (so far)")) : ""} <b>${fmtM(k, pts[SPN].v)}</b></span></span></span><small aria-hidden="true">${esc((MET[k].cap ? `${t(MET[k].cap)} · ` : "") + (plain ? (st.mode === "month" ? t("{n}-month range {range}", {n: SPN + 1, range: rng}) : t("{n}-week range {range}", {n: SPN + 1, range: rng})) : `${GOTO[k] ? `${t(HELP[k].n)} · ` : ""}${st.mode === "month" ? (MET[k].low ? t("{n}-month range {range} · higher is worth a look", {n: SPN + 1, range: rng}) : t("{n}-month range {range} · lower is worth a look", {n: SPN + 1, range: rng})) : (MET[k].low ? t("{n}-week range {range} · higher is worth a look", {n: SPN + 1, range: rng}) : t("{n}-week range {range} · lower is worth a look", {n: SPN + 1, range: rng}))}`))}</small></span>`;
 } // 向き（高いほど・低いほど見直す）だけを書く。印が付いた基準（決まった値）は、ダイアログの見出しのすぐ下に出す
 /* 見直す候補：指標が決まった基準を超えたものを拾う（AI は使わない。判定ではなく、確かめる候補） */
-// 見直す候補の文（L）は、画面に出す今の言語の文。鍵は英語の文で、{name} を埋める
-const fillEn = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => Object.prototype.hasOwnProperty.call(v, k) ? String(v[k]) : m);
 // 見直す候補は、次に何を変えればよいかがはっきりするものだけ：利用上限・修正の多さ（またはつまずき）・長くなった会話・モデルの選び方・
 // 何も残さなかったセッションの費用・繰り返したプロンプト（費用の増え方・キャッシュ・切り替えなどは数字としてサマリーにある）
 function findList(w, pw, unit){
@@ -215,11 +217,9 @@ function findList(w, pw, unit){
   const add = (k, score, see, why, rule, ids) => F.push({k, score, ids: ids || [], L: {see, why, rule}});
   const LH = limitHits(ws, we);
   if (LH.length){
-    const hl = (rs, hs) => hs.slice(-3).map(h => limitAt(h, rs)).join(TSEP()) + (hs.length > 3 ? TSEP() + "…" : "");
-    const v = {n: LH.length, list: hl(t("{time} (resets {r})"), LH)};
-    // 解除を待つ上限の助言は、ふつうの上限があるときだけ。クレジットが尽きただけなら、待っても戻らないので、クレジットを足すことだけを言う
+    const v = {n: LH.length, list: LH.slice(-3).map(limitAt).join(TSEP()) + (LH.length > 3 ? TSEP() + "…" : "")};
     add("limits", 40, LH.length === 1 ? tx("Hit the usage limit once: {list}", v) : tx("Hit the usage limit {n} times: {list}", v),
-      LH.every(h => h.c) ? tx("The prepaid credit balance ran out, so work stops until credits are added; it does not reset by waiting") : tx("Hitting a limit stops your work until it resets. The cause is often in how you worked just before"), tx("1+ hit"), [...new Set(LH.map(h => h.s.id))].reverse());
+      tx(limitWhy(LH)), tx("1+ hit"), [...new Set(LH.map(h => h.s.id))].reverse());
   }
   if (w.fixRate != null && w.prompts >= 10 && w.fixRate >= 20)
     add("fix", w.fixRate, tx("{pct}% of prompts had corrections or interruptions", {pct: w.fixRate}), tx("When a first prompt misses, redoing it costs time and tokens"), tx("20% or more, with 10+ prompts"), w.friction.map(f => f.id));
@@ -227,7 +227,7 @@ function findList(w, pw, unit){
     add("friction", 18, tx("{sessions} with possible friction", ses(w.frictionN ?? w.friction.length)), tx("Rework is concentrated in a few sessions. Opening them usually hints at the cause"), tx("A session with 1+ correction or interruption, or 15+ prompts"), w.friction.map(f => f.id));
   const LC = longCtxOf(ws, we);
   if (LC.length){
-    add("longctx", 34, tx("{sessions} where the conversation grew long and the input read per response rose to {x}× the first part (peak {peak} tokens)", {...ses(LC.length), x: Math.round(Math.max(...LC.map(s => s.ctx[1] / s.ctx[0]))), peak: tok(Math.max(...LC.map(s => s.ctx[2])))}), tx("The longer a conversation, the more earlier context each response rereads, so similar prompts get heavier"), tx("Later input 4×+ the first part, a peak of at least half the model's context window (at most 200K tokens; 100K when the window is unknown), $0.5+"), LC.map(s => s.id));
+    add("longctx", 34, tx("{sessions} where the conversation grew long and the input read per response rose to {x}× the first part (peak {peak} tokens)", {...ses(LC.length), x: Math.round(Math.max(...LC.map(s => s.ctx[1] / s.ctx[0]))), peak: tok(Math.max(...LC.map(s => s.ctx[2])))}), tx("The longer a conversation, the more earlier context each response rereads, so similar prompts get heavier"), tx("Later input 4×+ the first part, a peak of at least half the model's context window, or 200K tokens if that is less (100K when the window is unknown), $0.5+"), LC.map(s => s.id));
   }
   const LT = lightOf(ws, we);
   if (u.cost >= 2 && LT.c >= Math.max(1, u.cost * 0.1))

@@ -920,6 +920,39 @@ async function run(env) {
     await p.locator("#sclear").click(); await pause();
     check("検索をやめると元の表示に戻る", await p.locator("#q").inputValue() === "" && await p.locator("#review .stat").count() > 0 && await p.locator("#tl").isVisible() && await p.locator("#sres").isHidden());
     check("検索をやめると、読み上げる結果の数も消える", await p.evaluate(() => document.querySelector("#srst").textContent === ""));
+    // 検索欄の Esc と、ブラウザーが欄を空にしたとき（type=search の ×。search の出来事）も、Backspace で消したときと同じく結果と読み上げを閉じる
+    // （欄だけが空になり、結果と「Search results: 2 sessions…」が残っていた）
+    const closed = () => p.evaluate(() => document.querySelector("#q").value === "" && document.querySelector("#sres").hidden && document.querySelector("#srst").textContent === "" && document.querySelector("#tl").checkVisibility());
+    const searchFor = async () => { await p.locator("#q").fill(word); await p.waitForFunction(() => document.querySelector("#srst").textContent !== "", null, { timeout: 3000 }); };
+    await searchFor(); await p.locator("#q").focus(); await p.keyboard.press("Escape"); await pause();
+    check("検索欄で Esc を押すと、欄が空になり、結果と読み上げる結果の数も閉じる", await closed());
+    await searchFor(); await p.evaluate(() => { const q = document.querySelector("#q"); q.value = ""; q.dispatchEvent(new Event("search")); }); await pause();
+    check("ブラウザーが検索欄を空にしたとき（search の出来事だけ）も、結果と読み上げる結果の数を閉じる", await closed());
+  });
+
+  // クレジット残高が尽きた上限（Claude Code の "Credit balance is too low"。ダミーデータにはないので、表示中の期間の上限の 1 つをそうしたことにする）。
+  // カレンダーの印は「Hit the usage limit」と言わず、セッションの数字は括弧を重ねず、サマリーと Worth a look は、ふつうの上限も同じ「·」の形で並べる
+  await step("クレジットが尽きた上限", async () => {
+    await p.goto(url); await loaded(p);
+    const h = await p.evaluate(() => { const {ws, we} = period(), s = DATA.find(s => (s.limits || []).filter(t => t >= ws && t < we).length && DATA.some(o => o !== s && (o.limits || []).some(t => t >= ws && t < we))) || DATA.find(s => (s.limits || []).some(t => t >= ws && t < we));
+      if (!s) return null; const at = s.limits.find(t => t >= ws && t < we); s.limitCredit = [at]; render(); return {id: s.id, at, all: DATA.reduce((n, o) => n + (o.limits || []).filter(t => t >= ws && t < we).length, 0)}; });
+    if (!h){ console.log("  skip この期間に上限がない"); return; }
+    await pause();
+    const m = await p.evaluate(h => { const b = [...document.querySelectorAll("#tl .lim")].find(x => x.dataset.id === h.id && +x.dataset.t === h.at); return b ? [b.title, b.getAttribute("aria-label")] : null; }, h);
+    check("クレジットが尽きた上限の印は「Credit balance ran out (add credits)」と言い、「Hit the usage limit」と言わない", !!m && m.every(x => x.includes("Credit balance ran out (add credits)") && !/Hit the usage limit/.test(x)), JSON.stringify(m));
+    await p.evaluate(id => select(id), h.id); await pause();
+    const v = await p.evaluate(() => { const k = [...document.querySelectorAll("#panel .k")].find(x => x.textContent === "Usage limit hits"); return k ? k.parentElement.lastElementChild.textContent : ""; });
+    check("セッションの数字は「11:12 · Credit balance ran out (add credits)」の形（括弧を重ねない）", /\d\d:\d\d · Credit balance ran out \(add credits\)/.test(v) && !/\(\(|\)\)/.test(v), v);
+    await p.keyboard.press("Escape"); await pause();
+    await view("sum");
+    const sm = await p.evaluate(() => { const b = document.querySelector('#review [data-metric="limits"]'), f = (lastFlags || []).find(x => x.k === "limits");
+      return {stat: b ? b.closest(".stat").textContent : "", see: f ? f.L.see : "", why: f ? f.L.why : ""}; });
+    const cr = "Credit balance ran out (add credits)", mixed = h.all > 1;
+    check("サマリーの上限の数と Worth a look は、クレジットが尽きたものも解除の時刻も「·」でつなぐ（「(resets …)」と括弧にしない）",
+      [sm.stat, sm.see].every(x => x.includes(` · ${cr}`) && !/\(resets/.test(x)), JSON.stringify(sm));
+    check("Worth a look の「なぜ大事か」は、クレジットが尽きたものがあれば、クレジットを足すまで止まると言う（ふつうの上限と混ざれば、解除と両方）",
+      mixed ? /until it resets, or until credits are added/.test(sm.why) : /until credits are added; it does not reset by waiting/.test(sm.why), JSON.stringify(sm));
+    await view("cal"); await p.goto(url); await loaded(p); // 書き換えた DATA を元に戻す
   });
 
   await step("表示の切り替え", async () => {
@@ -1000,11 +1033,21 @@ async function run(env) {
         return {n: ts.length, bad, narrow: innerWidth <= 600}; });
       check("サンキーの名前と量は、どれも不透明な札の上にある（狭い画面では図の名前を出さず、下の一覧）", lb.narrow ? lb.n === 0 : lb.n > 0 && lb.bad.length === 0, JSON.stringify(lb));
     }
-    { // 帯の根元の量と割合は、図が縮んでも画面で 11px 以上（1440 px でも 8px ほどに縮んでいた）。入らない帯では出さない
+    { // サンキーの字（帯の根元の量と割合・節の名前・列の見出し）は、図が縮んでも画面で 11px 以上（1440 px でも 8px ほどに縮んでいた）。
+      // 帯の根元の字は、全部が入らなければ短い形（量と全体の割合・量と %・% だけ）にし、それでも入らない細い帯でだけ出さない
+      // （11px にしたら全部の形が入らず、1440 と 1000 でどの帯の字も消えていた）。節の名前は列の中で重ならず、決まった横の場所に収まる
+      if (await p.locator('#review [data-skk="cost"]').count()){ await p.locator('#review [data-skk="cost"]').click(); await pause(); }
       const fz = await p.evaluate(() => { const svg = document.querySelector("#review .isk svg"); if (!svg || !svg.checkVisibility()) return null;
-        const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, ts = [...svg.querySelectorAll("text.skf")].filter(x => x.getAttribute("visibility") !== "hidden");
-        return {k: +k.toFixed(3), n: ts.length, small: ts.map(x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1)).filter(v => v < 10.9)}; });
-      check("サンキーの帯の根元の字は、画面で 11px 以上", !fz || fz.small.length === 0, JSON.stringify(fz));
+        const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, px = x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1), all = [...svg.querySelectorAll("text.skf")];
+        const ts = all.filter(x => x.getAttribute("visibility") !== "hidden"), nl = [...svg.querySelectorAll("text.skt, text.skh")];
+        const out = ts.filter(x => { const b = x.getBBox(); return !b.width || b.x + b.width > +x.dataset.xmax + .5; }).map(x => x.textContent);
+        const side = [...svg.querySelectorAll("text.skt[data-lo]")].filter(x => { const b = x.getBBox(); return b.x < +x.dataset.lo - 1 || b.x + b.width > +x.dataset.hi + 1; }).map(x => x.textContent);
+        const sk = [...svg.querySelectorAll("text.skt")], over = [];
+        sk.forEach((a, i) => sk.slice(i + 1).forEach(b => { if (a.dataset.c !== b.dataset.c) return; const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.top < q.bottom - 1 && q.top < r.bottom - 1) over.push(`${a.textContent} / ${b.textContent}`); }));
+        return {k: +k.toFixed(3), n: ts.length, of: all.length, small: ts.concat(nl).map(px).filter(v => v < 10.9), out, side, over, shown: ts.map(x => x.textContent)}; });
+      check("サンキーの字（帯の根元・節の名前・列の見出し）は、画面で 11px 以上", !fz || fz.small.length === 0, JSON.stringify(fz));
+      if (fz && env.viewport.width >= 1000) check("サンキーの帯の根元の字は、多くの帯に出て（ダミーデータで 6 本以上）、先の節まで届かない", fz.n >= 6 && fz.out.length === 0, JSON.stringify(fz));
+      check("サンキーの節の名前は、列の中で重ならず、決まった横の場所に収まる", !fz || (fz.over.length === 0 && fz.side.length === 0), JSON.stringify(fz));
     }
     { // サンキーの色：エージェントから出る帯はエージェントの色、プロジェクト（data-p）は左右 2 本の節の間を、そのプロジェクトの色の帯が埋め、プロジェクトから出る帯もプロジェクトの色
       const sc = await p.evaluate(() => { const f = document.querySelector("#review .isk svg"); if (!f || !f.checkVisibility()) return null; /* 狭い画面では図を出さない（一覧だけ） */ const fill = e => e.getAttribute("fill"), r = e => e.getBoundingClientRect(), near = (x, y) => Math.abs(x - y) < 1.5;

@@ -35,7 +35,7 @@ function detail(s){
       <div><div class="k">${esc(t("Wait time (median)"))}</div><div class="v">${med==null?"—":secsH(med)}</div></div>
       <div><div class="k">${esc(t("Corrections / interruptions"))}</div><div class="v">${s.corrections + s.interrupts}</div></div>
       ${s.compactions && s.compactions.length ? `<div><div class="k">${esc(t("Compactions"))}</div><div class="v">${s.compactions.length}</div><div class="k">${s.compactions.map(hm).join(LSEP())}</div></div>` : ""}
-      ${s.limits && s.limits.length ? `<div><div class="k">${esc(t("Usage limit hits"))}</div><div class="v wv">${s.limits.length}</div><div class="k">${esc(s.limits.map(x => limitCredit(s, x) ? `${hm(x)} (${t("Credit balance ran out (add credits)")})` : hm(x)).join(LSEP()))}</div></div>` : ""}
+      ${s.limits && s.limits.length ? `<div><div class="k">${esc(t("Usage limit hits"))}</div><div class="v wv">${s.limits.length}</div><div class="k">${esc(s.limits.map(x => limitCredit(s, x) ? `${hm(x)} · ${t("Credit balance ran out (add credits)")}` : hm(x)).join(LSEP()))}</div></div>` : ""}
       ${s.source === "Claude Code" ? `<div><div class="k">${esc(s.costReported ? t("Estimated cost (from Claude Code)") : t("Estimated cost"))}</div><div class="v"${sCost == null ? ` title="${esc(NOPRICE)}"` : ""}>${usdH(sCost)}</div></div>
       <div><div class="k">${esc(t("Tokens"))}</div><div class="v">${tok(allTok)}</div></div>
 ` : allTok ? `<div><div class="k">${esc(t("Estimated cost"))}</div><div class="v"${sCost == null ? ` title="${esc(NOPRICE)}"` : ""}>${usdH(sCost)}</div></div>
