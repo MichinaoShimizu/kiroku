@@ -95,9 +95,96 @@ type codexFile struct {
 	events                []core.Event
 	windows               map[string]float64 // モデルごとの model_context_window（いちばん大きい値）
 	skip                  codexSkip
-	startOrdinal          float64 // skip が codexSkipOrdinal のとき、自分の最初の行の ordinal
-	reviewer              bool    // レビュー用のサブエージェント（session_meta.source.subagent が "review"）
-	copiedMeta            bool    // ほかのスレッドの session_meta（写した親のもの）があった
+	startOrdinal          float64    // skip が codexSkipOrdinal のとき、自分の最初の行の ordinal
+	reviewer              bool       // レビュー用のサブエージェント（session_meta.source.subagent が "review"）
+	copiedMeta            bool       // ほかのスレッドの session_meta（写した親のもの）があった
+	copied                []core.Obj // codexSkipMarker で、印を待っているあいだの行（印があれば捨てる）
+}
+
+// meta は session_meta の行を読む。最初のものがこのスレッドのもので、2 つめからは写した親のもの。最初のものなら true。
+func (cf *codexFile) meta(e core.Obj) bool {
+	p := core.Map(e["payload"])
+	if cf.id != "" {
+		if core.Str(p["id"]) != cf.id {
+			cf.copiedMeta = true // 写した親の session_meta（agent/control/spawn.rs のフォークは SessionMeta も写す）
+		}
+		return false
+	}
+	cf.id = core.Str(p["id"])
+	cf.cwd = core.Str(p["cwd"])
+	cf.branch = core.Str(core.Get(p, "git", "branch"))
+	cf.start = ts(p["timestamp"])
+	if cf.start == nil {
+		cf.start = ts(e["timestamp"])
+	}
+	spawn := core.Map(core.Get(p, "source", "subagent", "thread_spawn"))
+	cf.parent = codexParent(p)
+	// レビュー用のサブエージェント（SubAgentSource::Review は {"subagent":"review"}）
+	reviewer := core.Str(core.Get(p, "source", "subagent")) == "review"
+	cf.reviewer = reviewer
+	cf.role = firstNonEmpty(core.Str(spawn["agent_role"]), core.Str(p["agent_role"]), core.Str(spawn["agent_nickname"]), core.Str(p["agent_nickname"]))
+	if reviewer && cf.role == "" {
+		cf.role = "review"
+	}
+	if n, ok := core.Num(p["subagent_history_start_ordinal"]); ok {
+		cf.skip, cf.startOrdinal = codexSkipOrdinal, n
+	} else if cf.parent != "" || core.Str(p["forked_from_id"]) != "" {
+		cf.skip = codexSkipMarker
+	}
+	return true
+}
+
+// before は、session_meta の時刻より前の行か（印のない古い版で、親から写した行）。
+func (cf *codexFile) before(e core.Obj) bool {
+	t := ts(e["timestamp"])
+	return t != nil && cf.start != nil && *t < *cf.start
+}
+
+// own は、session_meta でない行 e を、親から写した行（フォーク・サブエージェント）でなければ handle に渡す。
+// 印を待つ行は cf.copied に置き、読み終えたら flush を呼ぶ。LoadUnit と CodeEdits（/edits）が同じ分け方を使う。
+func (cf *codexFile) own(e core.Obj, handle func(core.Obj)) {
+	switch cf.skip {
+	case codexSkipOrdinal:
+		if n, ok := core.Num(e["ordinal"]); ok {
+			if n < cf.startOrdinal {
+				return
+			}
+		} else if cf.before(e) {
+			return
+		}
+	case codexSkipMarker:
+		if !codexOwnSettings(e, cf.id) {
+			cf.copied = append(cf.copied, e)
+			return
+		}
+		// レビュー用のサブエージェントは親の履歴を写さずに始め（tasks/review.rs の initial_history が None）、
+		// 自分のスレッド ID の thread_settings_applied はあとでコンパクションしたときに初めて書く。
+		// 写した親の session_meta が印より前になければ、印より前も自分の行として時刻で分ける
+		if codexSameWrite(cf.copied, e) && (!cf.reviewer || cf.copiedMeta) {
+			// 印より前はすべて写しで、印から後は自分の行（時刻では分けない）
+			cf.skip, cf.start, cf.copied = codexSkipTime, nil, nil
+			break
+		}
+		// 印のない古い版で作り、新しい版で再開したファイル（再開でも書く）。印より前には自分の行もあるので時刻で分ける
+		cf.skip = codexSkipTime
+		cf.flush(handle)
+	default:
+		if cf.before(e) {
+			return
+		}
+	}
+	handle(e)
+}
+
+// flush は、印を待っていた行のうち session_meta の時刻より前でないものを handle に渡す
+// （印のない古い版のフォークやサブエージェントは、時刻で分ける）。
+func (cf *codexFile) flush(handle func(core.Obj)) {
+	for _, e := range cf.copied {
+		if !cf.before(e) {
+			handle(e)
+		}
+	}
+	cf.copied = nil
 }
 
 // codexSkip は、親から写した行をどう見分けるか。
@@ -543,7 +630,6 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 		// cutEvents・cutMeas は、最初の token_usage_record を読んだときの fromCounts・countMeas の長さ（-1 はまだ無い）。
 		// 古い版で始めて新しい版で再開したファイルは、そこまでを token_count から、そこからを token_usage_record から数える
 		cutEvents, cutMeas := -1, -1
-		var copied []core.Obj // codexSkipMarker で、印を待っているあいだの行（印があれば捨てる）
 		handle := func(e core.Obj) {
 			t := ts(e["timestamp"])
 			p := core.Map(e["payload"])
@@ -782,39 +868,9 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 				s.Agent(t)
 			}
 		}
-		// before は、session_meta の時刻より前の行か（印のない古い版で、親から写した行）。
-		before := func(e core.Obj) bool {
-			t := ts(e["timestamp"])
-			return t != nil && cf.start != nil && *t < *cf.start
-		}
 		line := func(e core.Obj) {
 			if core.Str(e["type"]) == "session_meta" {
-				if cf.id != "" && core.Str(core.Map(e["payload"])["id"]) != cf.id {
-					cf.copiedMeta = true // 写した親の session_meta（agent/control/spawn.rs のフォークは SessionMeta も写す）
-				}
-				if cf.id == "" { // 2 つめからは写した親のもの
-					p := core.Map(e["payload"])
-					cf.id = core.Str(p["id"])
-					cf.cwd = core.Str(p["cwd"])
-					cf.branch = core.Str(core.Get(p, "git", "branch"))
-					cf.start = ts(p["timestamp"])
-					if cf.start == nil {
-						cf.start = ts(e["timestamp"])
-					}
-					spawn := core.Map(core.Get(p, "source", "subagent", "thread_spawn"))
-					cf.parent = codexParent(p)
-					// レビュー用のサブエージェント（SubAgentSource::Review は {"subagent":"review"}）
-					reviewer := core.Str(core.Get(p, "source", "subagent")) == "review"
-					cf.reviewer = reviewer
-					cf.role = firstNonEmpty(core.Str(spawn["agent_role"]), core.Str(p["agent_role"]), core.Str(spawn["agent_nickname"]), core.Str(p["agent_nickname"]))
-					if reviewer && cf.role == "" {
-						cf.role = "review"
-					}
-					if n, ok := core.Num(p["subagent_history_start_ordinal"]); ok {
-						cf.skip, cf.startOrdinal = codexSkipOrdinal, n
-					} else if cf.parent != "" || core.Str(p["forked_from_id"]) != "" {
-						cf.skip = codexSkipMarker
-					}
+				if cf.meta(e) {
 					cf.b = core.NewBuilder("Codex", cf.id)
 					cf.b.File = cf.path
 				}
@@ -823,43 +879,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			if cf.b == nil {
 				return
 			}
-			// 親から写した履歴は数えない
-			switch cf.skip {
-			case codexSkipOrdinal:
-				if n, ok := core.Num(e["ordinal"]); ok {
-					if n < cf.startOrdinal {
-						return
-					}
-				} else if before(e) {
-					return
-				}
-			case codexSkipMarker:
-				if !codexOwnSettings(e, cf.id) {
-					copied = append(copied, e)
-					return
-				}
-				// レビュー用のサブエージェントは親の履歴を写さずに始め（tasks/review.rs の initial_history が None）、
-				// 自分のスレッド ID の thread_settings_applied はあとでコンパクションしたときに初めて書く。
-				// 写した親の session_meta が印より前になければ、印より前も自分の行として時刻で分ける
-				if codexSameWrite(copied, e) && (!cf.reviewer || cf.copiedMeta) {
-					// 印より前はすべて写しで、印から後は自分の行（時刻では分けない）
-					cf.skip, cf.start, copied = codexSkipTime, nil, nil
-					break
-				}
-				// 印のない古い版で作り、新しい版で再開したファイル（再開でも書く）。印より前には自分の行もあるので時刻で分ける
-				cf.skip = codexSkipTime
-				for _, c := range copied {
-					if !before(c) {
-						handle(c)
-					}
-				}
-				copied = nil
-			default:
-				if before(e) {
-					return
-				}
-			}
-			handle(e)
+			cf.own(e, handle) // 親から写した履歴は数えない
 		}
 		for _, seg := range chain {
 			errs.file(seg.path, core.ReadJSONLBad(seg.path, func(e core.Obj) {
@@ -877,11 +897,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			continue
 		}
 		cf.b.File = cf.path
-		for _, e := range copied { // 印のない古い版のフォークやサブエージェントは、時刻で分ける
-			if !before(e) {
-				handle(e)
-			}
-		}
+		cf.flush(handle)
 		pending, meas := fromCounts, countMeas
 		if cutEvents >= 0 {
 			// 新しい版は応答ごとに token_usage_record を書いてから token_count を書く（同じ応答を重ねて書いている）。

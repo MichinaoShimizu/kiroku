@@ -79,3 +79,62 @@ func TestCodeEditsSQLite(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code のフォーク（/branch・--fork-session）は、元の会話の行（同じ uuid）を写す。写した行の編集は元の会話のもので、
+// セッションを読むとき（LoadUnit）と同じく除く。元の会話のファイルがないときは、この会話の編集として残す。
+func TestCodeEditsClaudeFork(t *testing.T) {
+	dir := t.TempDir()
+	edit := func(session, uuid, id, file string) string {
+		return `{"type":"assistant","sessionId":"` + session + `","uuid":"` + uuid + `","timestamp":"2026-11-30T01:00:00Z","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"Write","input":{"file_path":"` + file + `","content":"x"}}]}}`
+	}
+	parent := filepath.Join(dir, "PARENT.jsonl")
+	writeLines(t, parent, []string{edit("PARENT", "u1", "a", "/w/parent.go")})
+	fork := filepath.Join(dir, "FORK.jsonl")
+	writeLines(t, fork, []string{edit("PARENT", "u1", "a", "/w/parent.go"), edit("FORK", "u2", "b", "/w/fork.go")})
+	es, _, err := CodeEdits(fork)
+	if err != nil || len(es) != 1 || es[0].File != "/w/fork.go" {
+		t.Errorf("fork edits = %+v, %v, want only /w/fork.go", es, err)
+	}
+	if es, _, _ := CodeEdits(parent); len(es) != 1 || es[0].File != "/w/parent.go" {
+		t.Errorf("parent edits = %+v", es)
+	}
+	// 元の会話がもうなければ、写した行もこの会話で数える（LoadUnit と同じ）
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	if es, _, _ := CodeEdits(fork); len(es) != 2 {
+		t.Errorf("fork edits without parent = %+v, want 2", es)
+	}
+}
+
+// Codex のフォーク・サブエージェントは、親の履歴を写してから自分のスレッド ID の thread_settings_applied を書く。
+// 印より前（写した親の行）の編集は入れない。subagent_history_start_ordinal のあるものは ordinal で分ける。
+func TestCodeEditsCodexFork(t *testing.T) {
+	patch := func(ts, id, file string, extra string) string {
+		return `{"timestamp":"` + ts + `",` + extra + `"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"` + id + `","input":"*** Begin Patch\n*** Add File: ` + file + `\n+x\n*** End Patch"}}`
+	}
+	t.Run("marker", func(t *testing.T) {
+		p := writeJSONL(t, strings.Join([]string{
+			`{"timestamp":"2026-11-30T01:00:00.000Z","type":"session_meta","payload":{"id":"thr-fork","timestamp":"2026-11-30T01:00:00.000Z","forked_from_id":"thr-parent","cwd":"/w"}}`,
+			`{"timestamp":"2026-11-30T01:00:00.000Z","type":"session_meta","payload":{"id":"thr-parent","timestamp":"2026-11-30T00:00:00.000Z","cwd":"/w"}}`,
+			patch("2026-11-30T01:00:00.010Z", "a", "parent.go", ""),
+			`{"timestamp":"2026-11-30T01:00:00.020Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"thr-fork","thread_settings":{"model":"gpt-6-sol"}}}`,
+			patch("2026-11-30T01:01:00.000Z", "b", "fork.go", ""),
+		}, "\n")+"\n")
+		es, _, err := CodeEdits(p)
+		if err != nil || len(es) != 1 || es[0].File != "fork.go" {
+			t.Errorf("edits = %+v, %v, want only fork.go", es, err)
+		}
+	})
+	t.Run("ordinal", func(t *testing.T) {
+		p := writeJSONL(t, strings.Join([]string{
+			`{"timestamp":"2026-11-30T01:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"thr-sub","timestamp":"2026-11-30T01:00:00.000Z","subagent_history_start_ordinal":2,"source":{"subagent":{"thread_spawn":{"parent_thread_id":"thr-parent"}}},"cwd":"/w"}}`,
+			patch("2026-11-30T01:00:00.010Z", "a", "parent.go", `"ordinal":1,`),
+			patch("2026-11-30T01:01:00.000Z", "b", "sub.go", `"ordinal":2,`),
+		}, "\n")+"\n")
+		es, _, err := CodeEdits(p)
+		if err != nil || len(es) != 1 || es[0].File != "sub.go" {
+			t.Errorf("edits = %+v, %v, want only sub.go", es, err)
+		}
+	})
+}
