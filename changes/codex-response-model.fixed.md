@@ -1,1 +1,0 @@
-- Codex: each response is priced and attributed to the model Codex recorded for it (`token_usage_record.model`), so a model switched mid-turn no longer counts at the turn's starting model. Records without a model (older versions) still use the turn's model

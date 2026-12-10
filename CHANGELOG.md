@@ -2,6 +2,101 @@
 
 Notable changes to kiroku, in the style of [Keep a Changelog](https://keepachangelog.com/). Add changes under `## Unreleased`; its contents decide the next version ([Semantic Versioning](https://semver.org/), see `sh tools/next-version.sh`), and each release on GitHub uses its section here as the release notes.
 
+## v5.4.0 - 2026-12-10
+
+### Added
+
+- Pull requests created by Codex, Kiro IDE / CLI (V3) and Kiro CLI (SQLite) are counted and linked, as they already were for Claude Code: a `gh pr create` run through the agent's shell tool, or a GitHub tool whose name ends in `create_pull_request`, counts when its recorded result is not a failure. They appear on the calendar, in the prompt flow, in session details, in the Output panel and in "Per PR opened". Pull requests created by a Codex subagent count in its parent session. These counts still never ask GitHub. Kiro CLI (V2) and Kiro Crew are not covered, since the shape of their tool results is not public
+- Pull requests merged and reviews submitted by AI (`gh pr merge`, `gh pr review`, or GitHub tools that merge or submit a review), with how many reviews were approvals, in the same agents: in the prompt flow ("Merged a pull request", "Approved a pull request", "Reviewed a pull request", with the pull request such as `#12` when the command or tool names it), in session details, and as their own "Merges", "Reviews" and "Approvals" tabs on the Output panel, each with its trend, usual range and change from the previous period. `gh pr merge --auto` only schedules a merge and is not counted; merges and reviews done in a browser, by hand or by other people are not counted
+- "What each agent records" in the guide has a "Pull requests created, merged or reviewed by AI" row
+- Unit cost per output can divide by merges and by reviews ("Per PR merge", "Per PR review"); like Per PR opened, the whole period's total is divided
+- From input to output flows from agent and project to whether each session reached GitHub: Reached GitHub (a push, a pull request opened, merged or reviewed, or a comment), Local changes only, or No changes, taken only from the session's own successful tool calls. Nothing is guessed from other sessions; "Include pushes by hand" (on by default; turn it off to see what AI did alone) also counts, for sessions where AI changed files, the pushes made from this computer to the session's project during it
+- `git commit` and `git push` that AI ran successfully are recorded for every agent (in the session data as `ranCommits` and `ranPushes`), separately from Claude Code's AI commits
+- Other GitHub writes by AI are recorded with a successful result: `gh pr comment|close|reopen|edit|ready`, `gh issue create|comment|close|reopen|edit` and GitHub tools that comment, create or update issues or update a pull request (in the session data as `ghOps`)
+- Commits that Codex, Kiro IDE / CLI (V3) and Kiro CLI (SQLite) ran are marked as AI commits in Git commits and session details, as Claude Code's already were
+- Session details, in `kiroku serve`: "Code changes" in the prompt flow shows the code AI changed under the prompt that led to it, read from the edit tool calls in the history (Claude Code, Codex, Kiro IDE / CLI (V3), Kiro CLI (V2) and Kiro CLI (SQLite)), including edits never committed. Changes are grouped by file, largest first; a prompt that changed more than 6 files folds into one row. Failed edits are marked and not counted as changed lines
+- Kiro Crew usage limit hits show when the limit resets, in your time zone, when Crew recorded it (`meta.reset_at`, Crew 0.14.0 and later, written only when the error message had a reset clause Crew could read)
+- `kiroku serve --prs` (off by default) adds a "Pull requests" page next to Calendar and Summary: tables of the open pull requests you opened, that request your review or that mention you, each with its repository and its status drawn as the steps to merging (draft, checks, review, merge) with where it is stopped and for how long; your own pull requests are counted and ordered by what they need now (Needs a fix, Ready to merge, Waiting), and pressing a count shows only those; the sessions related to it (the ones whose history records creating it, or merging or reviewing it by its address), and one copy button per instruction, named after it (fix the failing checks, address the review, resolve the conflicts, check that it is ready to merge, see what it is waiting for, review it, or reply to a mention). It needs the GitHub CLI (`gh`), logged in. kiroku asks GitHub when you open kiroku in your browser (so the page is ready when you switch to it) and when you open or refresh the list, with one fixed read-only question that contains nothing from your history; the prompt contains only the pull request's address and status, never its title or description
+- `kiroku serve` starts much faster the second time: it saves the Claude Code and Codex history it read to `serve-cache` in kiroku's cache folder (`~/.cache/kiroku` on Linux, `~/Library/Caches/kiroku` on macOS, `%LocalAppData%\kiroku-cache` on Windows, or a `kiroku` folder inside an absolute `$KIROKU_CACHE_DIR`) and the next start reads only conversations that changed. With a year of synthetic history it reads in 0.12 s instead of 0.78 s; real history, whose files are mostly tool output kiroku doesn't keep, gains more. `--no-cache` turns this off and deletes the saved file
+
+### Changed
+
+- "Claude Code sessions that reached a commit or PR" counts only Claude Code sessions in its numerator as well as its denominator, so pull requests from other agents don't raise it
+- The Output panel's and unit cost's pull request choices are named "PRs opened" (PR 作成), "PR merges", "PR reviews" and "PR approvals", and the pull request tile is "PRs opened", so it is clear that "PRs" counts pull requests AI opened
+- From input to output's right column is whether the session reached GitHub (see Added) instead of "Commit or PR" / "Files changed only" / "None" / "Not recorded", which also counted commits made by hand during a session
+- From input to output shows each band's amount, its share of all and its share of the node it leaves, each named, at its start, where the band has room, and its right column is headed "Reached GitHub?"
+- A figure whose past periods were all 0 says "the first in your past N weeks" (or months) instead of "far above your usual 0–0", without amber or an arrow
+- Session details list pull requests AI opened, merged and reviewed under their own GitHub group ("from the agent's history") instead of under Git, and name the merged and reviewed ones
+- Pull requests on other hosts (such as GitHub Enterprise) are named "host repo#12" instead of the full URL; the host stays so the name always matches where the link goes
+- The pull request figures use the same names everywhere: PRs opened, PR merges, PR reviews, PR approvals, Per PR merge and Per PR review
+- `V` also goes to the pull requests page with `kiroku serve --prs` (calendar, summary, pull requests), and the shortcut list says so
+- Search announces the number of results to screen readers, and the `/` hint hides once the search box has text
+- From input to output names its right column "Reached GitHub?" (GitHub まで), calls the first output "Reached GitHub", and its sentence reads "Of $34.54 estimated cost: 21% reached GitHub, 69% local changes only, 10% no changes"; its help explains Not recorded
+- Opened pull requests have one name everywhere, "PRs opened" (PR 作成), and the unit cost is "Per PR opened"
+- The session review prompt asks the Summary to name any pull request the session created, with its URL
+- Long conversations is described as "a peak of at least half the model's context window (at most 200K tokens)"
+- `kiroku serve` shows the view sooner: `/data.json` no longer carries the text of prompts and replies (19 MB became 10 MB for a year of synthetic history), and the view reads it from `/texts.json` right after it is drawn. With that history the calendar appears in about 0.4 s instead of 0.75 s, and all text is in about 0.55 s. On an automatic update the view keeps the text of conversations that didn't change and reads only the others (`/texts.json?id=…`). Copying a report or review prompt in the moment before the text arrives says so instead of copying a prompt without it
+- "Long conversations" counts a peak from half the model's context window or 200K tokens, whichever is smaller (it was half the window)
+  - Since Claude Code 2.1.334, models with a 1M window may compact near 400K by default, so their conversations never reached the old bar of 500K and were no longer flagged
+  - The day report's signal for long conversations uses the same bar
+- With `kiroku serve --prs`, kiroku asks GitHub about pull requests that involve you; without it, as before, the only network access is checking for and downloading kiroku's own releases. The limits are recorded in SECURITY.md, and the wording "kiroku never asks GitHub" in the view and the guide now says that the counts and the pull request details never ask GitHub
+- GPT-5.6 Sol is priced at its current OpenAI rates: its promotional price ended on November 30, 2026
+  - Standard $5 / $0.50 cached / $6.25 cache write / $30 output per million tokens (was $4 / $0.40 / $5 / $20); long context, Flex and Fast rise the same way
+  - The price table has no dates, so Sol sessions from before December 2026 are also estimated at the new rates, above what was billed
+
+### Removed
+
+- Unit cost per output no longer divides by "100 AI lines" (estimated cost, Kiro credits or tokens per 100 AI-edited lines); the figure was hard to read next to the per-commit and per-PR ones. Session details still show it for a single session
+
+### Fixed
+
+- Claude Code: a `gh pr create` that only appears inside another command's arguments (such as `rg gh pr create` or a commit message), or with `--help`, is no longer counted as a pull request
+- "Copy as Markdown" of the prompt flow includes what happened between the messages (commits, pushes, pull requests, interruptions, compactions, usage limit hits, subagents), in time order
+- Trend charts no longer repeat the same y-axis label when the range is very narrow (a single point)
+- On wide screens, From input to output no longer leaves the empty space of the card under the chart
+- When `kiroku serve` doesn't save its cache (kiroku can't read its own executable, the `--prices` file can't be read, or the cache folder can't be used), it now says why in one line
+- `kiroku serve` no longer keeps in memory, for as long as it runs, the saved cache of agents or history folders it isn't reading this time (other `--sources`, an earlier `--codex-home`)
+- A folder named `serve-cache` in `$KIROKU_CACHE_DIR` is left alone: `kiroku serve` no longer reports "could not save the cache" at every save when the folder isn't empty, or deletes it when it is empty; failing to delete an earlier build's `serve-cache` is reported on its own, once
+- Codex: MCP tool calls that were not run (you rejected or cancelled them, approval was unavailable in `codex exec`, or the app configuration or approval policy blocked them), and MCP calls that legacy rollouts record as failed in `mcp_tool_call_end`, no longer count as pull requests created or merged
+- Pull request actions: `gh api` requests that create a pull request (`POST .../pulls`) or merge one (`-X PUT .../pulls/N/merge`) are counted, and commands behind `env`, `time` or `command`, or with git's global options (`git --no-pager commit`, `git -C dir push`), are recognized; reading pull requests with `gh api` is not counted
+- Code changes: a forked session (Claude Code `/branch` and `--fork-session`, Codex forks and subagents) no longer shows the edits it copied from its parent, a context line in an `apply_patch` patch that looks like a header no longer starts a separate file, and an edit that changes nothing is left out
+- Code changes: a Kiro CLI (SQLite) database that can't be read is reported as an error instead of as a missing conversation
+- Codex: "Long conversations" finds the context window when a response's model differs from the turn's model (Codex 0.173 and later)
+- Kiro Crew: the placeholder "(No assistant response was recorded …)" that Crew before 0.14.0 stored as a reply is no longer shown or counted as one
+- Pull requests that need a fix behind a stage that is still waiting (merge conflicts while a review is required or checks are running, or failing checks on a draft) are listed under "Needs a fix", and their status names it, such as "Review required · merge conflicts"; they were under "Waiting" while the copy button offered "Resolve the conflicts"
+- On a 390px phone under `kiroku serve`, the header no longer pushes the search button off screen (the tagline is hidden next to the live dot), and the prompt flow's buttons (Copy as Markdown, Code changes, Full screen) wrap instead of widening the page
+- From input to output's band labels, names and column headings stay at least 11px on screen; they shrank to about 8px on a 1440px window. A band too narrow for its full label shows a shorter one (amount and share of all, then the share only), and a column whose names don't fit with their amounts shows the share only
+- On the pull requests page, `←` `→` `T` `W` `M` no longer change the hidden calendar's period
+- Code changes says "Only the first edits are shown." once instead of under every prompt
+- Claude Code's "Credit balance too low" hits are labeled "Credit balance ran out (add credits)" in the calendar, the session, the breakdown and Worth a look, without the advice to wait for a reset, since the balance doesn't reset by waiting; a week with both kinds of hit says work stops until the limit resets or credits are added
+- Usage limit hits list their reset time the same way as a credit-balance hit, such as "18:07 · resets 21:00" (it was "18:07 (resets 21:00)"), and Session Metrics no longer nests parentheses ("11:12 · Credit balance ran out (add credits)")
+- Long conversations' threshold reads "a peak of at least half the model's context window, or 200K tokens if that is less", instead of "(at most 200K tokens)", which read like a cap
+- Pressing `Esc` in the search box, or its clear button, now closes the results and their screen reader count; only the text was cleared
+- In the prompt flow's toolbar, Code changes is the same size as Copy as Markdown and Full screen
+- Japanese: プッシュ instead of push in From input to output, ブラウザー throughout, and counts such as 3 回のマージ and 2 件のレビュー; the pull requests page writes 1 時間未満, 5 時間 and 3 日
+- Claude Code: the "Credit balance too low · Add funds: …" error is counted as a usage limit hit, like "Credit balance is too low"
+- Codex: tool calls you declined or stopped, or that automatic approval review or a hook denied, no longer count as pull requests created, merged or reviewed, or AI `git commit` / `git push` runs, and a declined `apply_patch` is marked as failed in the session's code changes
+- Codex: `raw_response_completed` events (automatic approval review usage) are no longer reported as an unknown kind in the format check; their tokens are not counted, since `codex-auto-review` has no published price
+- Codex: each response is priced and attributed to the model Codex recorded for it (`token_usage_record.model`), so a model switched mid-turn no longer counts at the turn's starting model. Records without a model (older versions) still use the turn's model
+- `gpt-6-cyber` long-context cache writes are priced at the published $50 per million tokens instead of the input price ($40), which was used while no price was published; estimates for such writes were too low
+
+### Security
+
+- A pull request link whose URL only contains `github.com` in its path (such as `https://evil.example/github.com/owner/repo/pull/1`) is no longer shown under a GitHub pull request name like "repo#1"; the short name is used only for `https://github.com/` URLs, so the name always matches where the link goes. URLs with invisible or direction-changing characters (such as U+202E) are not used as pull request links
+- `/edits` in `kiroku serve` (Code changes) caps the whole answer at about 8 MiB of diff text, counted while reading, and file names at 1024 characters, so a crafted history with many large edits can't make `kiroku serve` build an answer of hundreds of MB
+- The cache `kiroku serve` saves is not written to a cache folder that is a symbolic link (whose target others may be able to open); kiroku says why and saves nothing. With `KIROKU_CACHE_DIR`, it is kept in a `kiroku` folder inside it, and only that folder is made `0700`
+- Errors about the saved cache (reading, saving, deleting) are printed with control characters removed, so names quoted from a crafted cache file can't send escape sequences to the terminal
+- `/edits` in `kiroku serve` (Code changes) reads at most 64 MiB in all of the conversations a Claude Code fork was copied from, each time it is asked, instead of up to 8 × 256 MiB; past that, copied edits are shown as the fork's own
+- `/edits` keeps only the tool calls and their results in memory while it looks for the end of what a Codex fork or subagent copied from its parent, instead of every line of the file when the marker is missing
+- `/edits` no longer follows a symbolic link named like the conversation a Claude Code fork was copied from (`<ID>.jsonl` in the same folder), so it can't be used to test whether a file outside the history locations holds given lines
+- `kiroku serve --no-cache` no longer deletes `serve-cache` through a `$KIROKU_CACHE_DIR/kiroku` folder that is a symbolic link; it says so and starts
+- A `serve-cache` an earlier build left in `$KIROKU_CACHE_DIR` that is a symbolic link is not read through the link; only the link is deleted
+- On Unix, `kiroku serve` uses the saved cache, and its `kiroku` cache folder, only when they belong to the user running kiroku, so root never reads a cache someone else placed in a shared `$KIROKU_CACHE_DIR`
+- The cache location in `kiroku serve`'s "saves what it reads to" line is printed with control characters removed
+- `/edits` in `kiroku serve` (Code changes) needs the key, takes only a session ID and reads only that session's history file under the same location check as `/history` (Kiro CLI SQLite: that conversation only, read-only, the ID passed as an SQL argument). It answers 404 for Kiro Crew incognito and temporary conversations, and the view shows diffs as text, never as HTML
+- Release builds now use Go 1.26.12 instead of Go 1.26.11, which includes security fixes in `net/http` and `mime`
+- The cache that `kiroku serve` saves (`serve-cache`) holds history, so it is written `0600` in a `0700` folder (an existing folder is tightened on every start) through a temporary file, and used only when others can't read it and it was written by the same kiroku executable in the same time zone with the same `--gap` and `--prices`. It never holds copies of Kiro Crew incognito or temporary conversations: it is rewritten from a finished load whenever the set of hidden conversations changes (also for a conversation made private after it was saved), and deleted when kiroku could not fully check which those are
+
 ## v5.3.0 - 2026-11-25
 
 ### Added

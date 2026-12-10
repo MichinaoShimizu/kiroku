@@ -1,3 +1,0 @@
-- GPT-5.6 Sol is priced at its current OpenAI rates: its promotional price ended on November 30, 2026
-  - Standard $5 / $0.50 cached / $6.25 cache write / $30 output per million tokens (was $4 / $0.40 / $5 / $20); long context, Flex and Fast rise the same way
-  - The price table has no dates, so Sol sessions from before December 2026 are also estimated at the new rates, above what was billed
