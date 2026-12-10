@@ -121,6 +121,7 @@ async function toggleCode(s, b){
       (Array.isArray(e.lines) ? e.lines : []).forEach(l => { const op = String(l).charAt(0), x = String(l).slice(1);
         pre.append(op === "@" ? el("span", "dh", x ? "@@ " + x : "⋯") : el("span", op === "+" ? "da" : op === "-" ? "dr" : "dc", op === "+" || op === "-" ? op + " " + x : "  " + x)); });
       if (e.more) pre.append(el("span", "dh", t("… {n} more lines", {n: commas(e.more)}))); return pre; };
+    let last = null; // 最後のプロンプトのコードの変更（「最初の編集だけ」の断りは、ここに 1 度だけ）
     groups.forEach((es, pi) => {
       // プロンプトごとに、ファイル単位でまとめる（同じファイルを何度も直しても 1 行）。変えた行の多い順に並べ、大きな変更を上に
       const byFile = new Map();
@@ -141,10 +142,11 @@ async function toggleCode(s, b){
       if (files.length > CODE_FOLD){ // ファイルが多いときは 1 行に畳む（会話の流れを押し流さない）
         const all = el("details", "cmany"), sm = el("summary", "chd"); sm.append(el("span", "", head), pm(tad, trm)); all.append(sm, list); body.append(all);
       } else { const h = el("div", "chd"); h.append(el("span", "", head), pm(tad, trm)); body.append(h, list); }
-      if (j.cut) body.append(el("p", "note", t("Only the first edits are shown.")));
+      last = body;
       li.append(av, body);
       ol.insertBefore(li, next || null);
     });
+    if (j.cut && last) last.append(el("p", "note", t("Only the first edits are shown.")));
     b.setAttribute("aria-pressed", "true");
   } catch { toast(t("Couldn't load the code changes. If kiroku serve is running, try again."), 5000); }
   finally { b.disabled = false; }

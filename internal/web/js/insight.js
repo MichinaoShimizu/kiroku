@@ -452,8 +452,10 @@ function insightH(F){
 // skBack は、サンキーの名前（エージェント・プロジェクト・成果）の後ろに、カードの地の色の丸い札を敷く（色の帯の上に字が直接乗らないように）。
 // 字の幅は書体と大きさ（狭いカードでは大きくする）で変わるので、描いたあとに測って置き、画面の幅が変わったら置き直す
 function skBack(R){ cumFit(R); (R || document).querySelectorAll(".isk svg").forEach(svg => { svg.querySelectorAll("rect.skbg").forEach(x => x.remove());
+  // 帯の根元の字は、図が縮んでも画面で 11px より小さくしない（描いた幅 ÷ viewBox の幅を --k に入れ、CSS で割り戻す。1440 px の画面でも 8px ほどに縮んでいた）
+  const w = svg.getBoundingClientRect().width, vw = svg.viewBox.baseVal.width; if (w > 0 && vw > 0) svg.style.setProperty("--k", (vw / w).toFixed(3));
   svg.querySelectorAll("text.skf").forEach(tx => tx.removeAttribute("visibility"));
-  svg.querySelectorAll("text.skf[data-xmax]").forEach(tx => { const b = tx.getBBox(); if (b.width && b.x + b.width > +tx.dataset.xmax) tx.setAttribute("visibility", "hidden"); }); // 帯の根元の字が先の節まで届くなら出さない
+  svg.querySelectorAll("text.skf[data-xmax]").forEach(tx => { const b = tx.getBBox(); if (b.width && (b.x + b.width > +tx.dataset.xmax || b.height > +tx.dataset.h)) tx.setAttribute("visibility", "hidden"); }); // 帯の根元の字が先の節まで届くか、帯より高いなら出さない
   svg.querySelectorAll("text.skt, text.skf").forEach(tx => { if (!tx.checkVisibility() || tx.getAttribute("visibility") === "hidden") return; const b = tx.getBBox(); if (!b.width) return;
     const r = document.createElementNS("http://www.w3.org/2000/svg", "rect"); r.setAttribute("class", "skbg");
     r.setAttribute("x", (b.x - 4).toFixed(1)); r.setAttribute("y", (b.y - 1).toFixed(1)); r.setAttribute("width", (b.width + 8).toFixed(1)); r.setAttribute("height", (b.height + 2).toFixed(1)); r.setAttribute("rx", "4");
@@ -670,7 +672,7 @@ function insSankey(){
     const y0 = A.y + A.o, y1 = Bn.y + Bn.oi; A.o += h; Bn.oi += h; const x0 = xout(i), x1 = X[i + 1], xm = (x0 + x1) / 2;
     // 量と、何に対する割合かを言葉で添えた 2 つの割合（「$16.86 · 全体の 49% · web-app の 82%」）。先の節まではみ出す字は、描いたあとに skBack が隠す（data-xmax）
     const src = a.length > 14 ? a.slice(0, 13) + "…" : a, inSrc = Math.round(v * 100 / (cols[i].get(a) || v));
-    if (h >= 13) flab.push(`<text class="skf" data-xmax="${x1 - 4}" x="${x0 + 6}" y="${(y0 + h / 2 + 3.5).toFixed(1)}">${esc(`${fv(v)} · ${t("{pc}% of all", {pc: Math.round(v * 100 / tot)})}`)}<tspan class="skv">${esc(" · " + t("{pc}% of {name}", {name: src, pc: inSrc}))}</tspan></text>`);
+    if (h >= 13) flab.push(`<text class="skf" data-xmax="${x1 - 4}" data-h="${h.toFixed(1)}" x="${x0 + 6}" y="${(y0 + h / 2).toFixed(1)}" dominant-baseline="central">${esc(`${fv(v)} · ${t("{pc}% of all", {pc: Math.round(v * 100 / tot)})}`)}<tspan class="skv">${esc(" · " + t("{pc}% of {name}", {name: src, pc: inSrc}))}</tspan></text>`);
     return `<path class="skl" data-l="${i}" data-a="${esc(a)}" data-b="${esc(b)}" d="M${x0} ${y0.toFixed(1)} C${xm} ${y0.toFixed(1)} ${xm} ${y1.toFixed(1)} ${x1} ${y1.toFixed(1)} L${x1} ${(y1 + h).toFixed(1)} C${xm} ${(y1 + h).toFixed(1)} ${xm} ${(y0 + h).toFixed(1)} ${x0} ${(y0 + h).toFixed(1)} Z" fill="${color(i, a)}"${tipAttr(`${a} → ${b}`, `${fv(v)} · ${t("{pc}% of all", {pc: Math.round(v * 100 / tot)})} · ${t("{pc}% of {name}", {name: a, pc: Math.round(v * 100 / (cols[i].get(a) || v))})}`)}/>`; }).join("");
   const fill = C[1].map(([key, v]) => { const n = pos[1].get(key);
     return `<rect class="skp" data-p="${esc(key)}" x="${X[1] + nw}" y="${n.y.toFixed(1)}" width="${LW}" height="${n.h.toFixed(1)}" fill="${color(1, key)}"${tipAttr(key, `${fv(v)} · ${shr[1].get(key)}%`)}/><rect class="skn o" data-p="${esc(key)}" x="${X[1] + nw + LW}" y="${n.y.toFixed(1)}" width="${nw}" height="${n.h.toFixed(1)}" fill="${color(1, key)}"/>`; }).join("");

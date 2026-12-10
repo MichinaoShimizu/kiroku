@@ -4,7 +4,8 @@
 const PRS = {data: null, busy: false, failed: false, filter: null}; // filter: 自分の PR を種類（fix・ready・wait）で絞り込んでいるとき
 const prsOn = () => LIVE && !!META && META.prs === true;
 // prsSync は、表示の切り替えに「プルリクエスト」を出すかどうかと、開いていれば表の描き直し（render が呼ぶ。履歴が変わると、作ったセッションの欄が変わる）
-function prsSync(){ const b = $("#prtab"), on = prsOn(); if (b) b.hidden = !on;
+function prsSync(){ const b = $("#prtab"), on = prsOn(), kv = $("#kview"); if (b) b.hidden = !on;
+  if (kv) kv.textContent = on ? t("Calendar / summary / pull requests") : t("Calendar / summary"); // ? の一覧の V（プルリクエストの表も順に回る）
   if (st.view === "prs"){ if (on) prsDraw(); else st.view = "cal"; } }
 // PR の URL の形（kiroku serve が確かめたものと同じ）。プロンプトのコマンドに入れるので、ここでも確かめる
 const PR_URL = /^https:\/\/([A-Za-z0-9][A-Za-z0-9.-]*(?::\d{1,5})?)\/([A-Za-z0-9][A-Za-z0-9_.-]*)\/(?!\.{1,2}\/)([A-Za-z0-9_.][A-Za-z0-9_.-]*)\/pull\/([1-9]\d{0,8})$/;
@@ -65,7 +66,7 @@ const PR_TASK = () => ({checks: t("Fix the failing checks"), changes: t("Address
 //   コンフリクト: 最後の更新から / マージ可（承認済み）: 最後のレビューから / マージ待ち: 最後のコミットから
 const PR_STAGES = ["draft", "checks", "review", "merge"];
 const PR_STAGE_NAME = () => ({draft: t("Draft"), checks: t("Checks"), review: t("Review"), merge: t("Merge")});
-const prTag = (label, cls) => `<span class="prtag${cls ? " " + cls : ""}">${esc(label)}</span>`, PR_NONE = `<span class="prnone">—</span>`;
+const PR_NONE = `<span class="prnone">—</span>`;
 function prFlow(it){
   const S = {draft: it.draft ? "wait" : "done",
     checks: it.checks === "failing" ? "fix" : it.checks === "pending" ? "wait" : "done",

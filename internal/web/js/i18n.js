@@ -643,6 +643,8 @@ const JA_TEXT = {
   "View": "表示",
   "Summary": "サマリー",
   "Calendar / summary": "カレンダー / サマリー",
+  "Search results: {s}, {c}": "検索結果: {s}、{c}",
+  "Calendar / summary / pull requests": "カレンダー / サマリー / PR",
   "So far": "ここまで",
   "So far, by agent": "ここまで（エージェント別）",
   "So far, by project": "ここまで（プロジェクト別）",

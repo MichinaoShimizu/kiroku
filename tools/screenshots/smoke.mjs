@@ -137,7 +137,7 @@ async function run(env) {
     check("絞り込んでいないときは、凡例に件数（20 / 20 sessions）を出さない", await p.locator("#legend .count").count() === 0);
     check("ロゴはこのファイルを開き直すリンク（/ ではディスクの一番上へ行く）", await p.evaluate(() => document.querySelector("#home").getAttribute("href") === location.href.split(/[?#]/)[0]));
     check("ロゴが検索欄に隠れない", await p.evaluate(() => document.querySelector(".brand .word").getBoundingClientRect().right <= document.querySelector(".search").getBoundingClientRect().left));
-    check("ロゴの下に kiroku が何かを 1 行で出し、検索欄に重ならない（とても狭い画面では出さない）", await p.evaluate(w => { const g = document.querySelector(".tagline"), r = g.getBoundingClientRect();
+    check("ロゴの下に kiroku が何かを 1 行で出し、検索欄に重ならない（とても狭い画面と、kiroku serve の点が並ぶスマホでは出さない）", await p.evaluate(w => { const g = document.querySelector(".tagline"), r = g.getBoundingClientRect();
       return w < 375 ? !g.checkVisibility() : g.checkVisibility() && r.height < 20 && r.right <= document.querySelector(".search").getBoundingClientRect().left; }, env.viewport.width));
     // カレンダーが主役：① から下のパネルは閉じていて、上の帯は使ったものだけ
     check("上の帯は使ったものだけ（残したもの：コミット・変えた行・PR は出さない）", await p.locator('#kpis .kpi.out, #kpis [data-metric="commits"], #kpis [data-metric="lines"], #kpis [data-metric="aiCommits"], #kpis [data-metric="prs"]').count() === 0);
@@ -895,7 +895,13 @@ async function run(env) {
     check("検索に使うプロンプトがある", word !== "");
     await p.keyboard.press("/");
     check("/ で検索欄に移る", await p.evaluate(() => document.activeElement && document.activeElement.id === "q"));
+    const kbdShown = () => p.evaluate(() => document.querySelector(".search kbd").checkVisibility());
+    const kb0 = await kbdShown();
     await p.locator("#q").fill(word); await pause();
+    if (env.viewport.width > 1000) check("検索欄に字があるときは「/」の印を出さない（空なら出す）", kb0 && !await kbdShown());
+    { const say = await p.waitForFunction(() => document.querySelector("#srst").textContent, null, { timeout: 3000 }).then(h => h.jsonValue(), () => "");
+      const n = await p.evaluate(() => [document.querySelectorAll("#sres .srow[data-s]").length, document.querySelector("#srst").getAttribute("role")]);
+      check("検索結果の数を、読み上げる場所（role=status）で言う", n[1] === "status" && /^Search results: \d+ sessions?, \d+ commits?$/.test(say), say); }
     const heading = await p.locator("#sres h2").first().innerText();
     check("検索結果が出る", heading === "Search results", heading);
     check("検索の最中は結果だけ（期間の行・凡例・カレンダー・サマリーは隠す）", await p.evaluate(() => document.querySelector("#sres").checkVisibility() && ["#tl", "#review", "#legend", ".week"].every(q => !document.querySelector(q).checkVisibility())));
@@ -913,6 +919,7 @@ async function run(env) {
     check("閉じると検索結果に戻る", await p.evaluate(() => !!document.activeElement.closest("#sres .srow[data-s]")));
     await p.locator("#sclear").click(); await pause();
     check("検索をやめると元の表示に戻る", await p.locator("#q").inputValue() === "" && await p.locator("#review .stat").count() > 0 && await p.locator("#tl").isVisible() && await p.locator("#sres").isHidden());
+    check("検索をやめると、読み上げる結果の数も消える", await p.evaluate(() => document.querySelector("#srst").textContent === ""));
   });
 
   await step("表示の切り替え", async () => {
@@ -990,6 +997,12 @@ async function run(env) {
           return !(b.left <= a.left + 1 && b.right >= a.right - 1 && b.top <= a.top + 1 && b.bottom >= a.bottom - 1) || f === "none" || /rgba\(.*, 0\)/.test(f) || +getComputedStyle(r).fillOpacity < 1; }).map(x => x.textContent);
         return {n: ts.length, bad, narrow: innerWidth <= 600}; });
       check("サンキーの名前と量は、どれも不透明な札の上にある（狭い画面では図の名前を出さず、下の一覧）", lb.narrow ? lb.n === 0 : lb.n > 0 && lb.bad.length === 0, JSON.stringify(lb));
+    }
+    { // 帯の根元の量と割合は、図が縮んでも画面で 11px 以上（1440 px でも 8px ほどに縮んでいた）。入らない帯では出さない
+      const fz = await p.evaluate(() => { const svg = document.querySelector("#review .isk svg"); if (!svg || !svg.checkVisibility()) return null;
+        const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, ts = [...svg.querySelectorAll("text.skf")].filter(x => x.getAttribute("visibility") !== "hidden");
+        return {k: +k.toFixed(3), n: ts.length, small: ts.map(x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1)).filter(v => v < 10.9)}; });
+      check("サンキーの帯の根元の字は、画面で 11px 以上", !fz || fz.small.length === 0, JSON.stringify(fz));
     }
     { // サンキーの色：エージェントから出る帯はエージェントの色、プロジェクト（data-p）は左右 2 本の節の間を、そのプロジェクトの色の帯が埋め、プロジェクトから出る帯もプロジェクトの色
       const sc = await p.evaluate(() => { const f = document.querySelector("#review .isk svg"); if (!f || !f.checkVisibility()) return null; /* 狭い画面では図を出さない（一覧だけ） */ const fill = e => e.getAttribute("fill"), r = e => e.getBoundingClientRect(), near = (x, y) => Math.abs(x - y) < 1.5;

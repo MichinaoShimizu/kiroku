@@ -234,6 +234,42 @@ try {
     await kctx.close();
   }
 
+  // --prs のとき、V はカレンダー → サマリー → プルリクエスト → カレンダーと回り、? の一覧もそう言う。
+  // プルリクエストの表では、期間を変えるキー（← → T W M）は何もしない（隠れたカレンダーの週を黙って動かさない）。
+  // GitHub には問い合わせない（PATH の gh は、何もせずに失敗する偽物）
+  {
+    await writeFile(path.join(fakeBin, "gh"), "#!/bin/sh\nexit 1\n"); await chmod(path.join(fakeBin, "gh"), 0o755);
+    const pp = await startExtra([...serveArgs, "--prs"], { PATH: `${fakeBin}${path.delimiter}${process.env.PATH}` });
+    const pg = await ctx.newPage();
+    await openWithKey(pg, pp.url);
+    await pg.waitForSelector(".run[data-sid]", { timeout: 15000 });
+    const view = () => pg.evaluate(() => document.body.dataset.view);
+    const seq = [await view()];
+    for (let i = 0; i < 3; i++) { await pg.keyboard.press("v"); await pg.waitForTimeout(100); seq.push(await view()); }
+    check("--prs のとき、V はカレンダー → サマリー → プルリクエスト → カレンダーと回る", JSON.stringify(seq) === JSON.stringify(["cal", "sum", "prs", "cal"]), JSON.stringify(seq));
+    check("--prs のとき、? の一覧の V はプルリクエストも言う", /pull requests/.test(await pg.locator("#kview").textContent()));
+    await pg.keyboard.press("v"); await pg.keyboard.press("v"); await pg.waitForTimeout(100);
+    const wk = () => pg.evaluate(() => [st.week.getTime(), st.mode, document.querySelector("#rd").textContent]);
+    const w0 = await wk();
+    for (const k of ["ArrowLeft", "ArrowRight", "ArrowLeft", "t", "m"]) { await pg.keyboard.press(k); await pg.waitForTimeout(50); }
+    const w1 = await wk();
+    check("プルリクエストの表では、← → T M で隠れたカレンダーの期間が変わらない", await view() === "prs" && JSON.stringify(w0) === JSON.stringify(w1), JSON.stringify({w0, w1}));
+    await pg.close();
+  }
+  { const pn = await ctx.newPage(); await openWithKey(pn, base); await pn.waitForSelector(".run[data-sid]", { timeout: 15000 });
+    check("--prs がなければ、? の一覧の V はカレンダーとサマリーだけ", (await pn.locator("#kview").textContent()) === "Calendar / summary");
+    await pn.close(); }
+
+  // 「Code changes」で、編集が多くて最初の分だけを返したとき（cut）、その断りはプロンプトごとではなく 1 度だけ
+  { const pe = await ctx.newPage(); await openWithKey(pe, base); await pe.waitForSelector(".run[data-sid]", { timeout: 15000 });
+    const ts = await pe.evaluate(() => { const s = DATA.filter(s => s.nFiles && s.prompts.filter(x => x.t).length >= 3).at(-1); select(s.id); return s.prompts.filter(x => x.t).slice(0, 3).map(x => x.t); });
+    await pe.route("**/edits?*", r => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ cut: true, edits: ts.map((t, i) => ({ t: t + 1, file: `src/f${i}.go`, added: 1, removed: 0, lines: ["+x"] })) }) }));
+    await pe.locator("#panel .flowhd .fcode").click();
+    await pe.waitForSelector("#panel .tl li.code", { timeout: 5000 });
+    const r = await pe.evaluate(() => [document.querySelectorAll("#panel .tl li.code").length, [...document.querySelectorAll("#panel .tl li.code .note")].filter(n => /Only the first edits/.test(n.textContent)).length]);
+    check("Code changes で最初の編集だけのとき、断りは 1 度だけ（プロンプトごとに繰り返さない）", r[0] >= 2 && r[1] === 1, JSON.stringify(r));
+    await pe.close(); }
+
   // 390 px のスマホ：kiroku serve だけのもの（見出しの自動更新の点、流れの「Code changes」）があっても、横にはみ出さない。
   // 以前は、見出しの一言が点の分だけ広がって検索のボタンを画面の外へ押し出し、流れの見出しのボタンも折り返さずにはみ出した
   for (const locale of ["en-US", "ja-JP"]) {
