@@ -58,8 +58,16 @@ func (o *OutputTotal) Add(x Output) {
 	}
 }
 
+const (
+	// cmdPrefix は、コマンドの頭の前置き: VAR=値、env（VAR=値 つき）、time、command
+	cmdPrefix = `^\s*(?:(?:env|time|command)\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*`
+	// gitGlobalOpts は、git とサブコマンドの間の全体のオプション（-C dir・-c k=v・--git-dir dir・--no-pager など。
+	// --help・--version は入れない: git --help commit は使い方を見ただけ）
+	gitGlobalOpts = `(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|config-env|super-prefix)(?:=\S+|\s+\S+)|--(?:no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs)|-[pP]))*`
+)
+
 var (
-	commitRe  = regexp.MustCompile(`(^|[;&|(\s])git(\s+-[Cc]\s+\S+)*\s+commit\b`)
+	commitRe  = regexp.MustCompile(`(^|[;&|(\s])git` + gitGlobalOpts + `\s+commit\b`)
 	autoRe    = regexp.MustCompile(`\s--(disable-)?auto\b`) // gh pr merge --auto は自動マージの予約で、マージではない
 	helpRe    = regexp.MustCompile(`\s(--help|-h)\b`)       // 使い方を見ただけ
 	approveRe = regexp.MustCompile(`\s(--approve|-a)\b`)
@@ -132,7 +140,8 @@ type PRAction struct {
 // PR の操作でなければ nil。
 //   - シェルのコマンド（command は文か配列（Codex の shell・local_shell）、exec_command は cmd）を &&・||・;・|・改行で
 //     区切り、それぞれの頭の gh pr create・gh pr merge（--auto・--disable-auto は自動マージの予約なので除く）・
-//     gh pr review（--approve・-a は承認）を見る。--help・-h は使い方を見ただけなので除く
+//     gh pr review（--approve・-a は承認）を見る。--help・-h は使い方を見ただけなので除く。gh api の POST …/pulls（作成）と
+//     PUT …/pulls/N/merge（マージ）も数える（ghAPIAction）。頭の VAR=値・env・time・command と、git の全体のオプションは飛ばす
 //   - ツールの名前（GitHub の MCP など。Codex の MCP は「サーバー__ツール」の名前になる）:
 //     create_pull_request・merge_pull_request、レビューを出すもの（pull_request_review_write の create（event つき）と
 //     submit_pending、create_pull_request_review（event つき）、submit_pending_pull_request_review）。event が APPROVE なら承認
@@ -167,6 +176,10 @@ func PRActions(name string, input any) []PRAction {
 	}
 	var out []PRAction
 	for _, seg := range cmdSplit.Split(CommandText(input), -1) {
+		if a, ok := ghAPIAction(seg); ok {
+			out = append(out, a)
+			continue
+		}
 		m := ghPRCmd.FindStringSubmatch(seg)
 		if m == nil || helpRe.MatchString(" "+m[2]) {
 			continue
@@ -209,19 +222,126 @@ func ghWriteTool(name string) bool {
 var (
 	// cmdSplit は、シェルのコマンドを 1 つずつに分ける区切り（&&・||・;・|・&・改行・括弧）
 	cmdSplit = regexp.MustCompile(`&&|\|\||[;|&\n()]`)
-	// ghPRCmd は、1 つのコマンドの頭の gh pr create・merge・review（VAR=値 の前置きは可）と、その引数
+	// ghPRCmd は、1 つのコマンドの頭の gh pr create・merge・review（cmdPrefix の前置きは可）と、その引数
 	// ghWriteCmd は、1 つのコマンドの頭の gh pr・gh issue のうち、GitHub に書き込むもの（作成・マージ・レビューは上で数える）
-	// gitRunCmd は、1 つのコマンドの頭の git commit・git push（-C と -c の前置きは可）と、その引数
-	gitRunCmd  = regexp.MustCompile(`^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git(?:\s+-[Cc]\s+\S+)*\s+(commit|push)\b(.*)$`)
+	// gitRunCmd は、1 つのコマンドの頭の git commit・git push（git の全体のオプション gitGlobalOpts は可）と、その引数
+	// ghAPICmd は、1 つのコマンドの頭の gh api と、その引数（ghAPIAction が読む）
+	gitRunCmd  = regexp.MustCompile(cmdPrefix + `git` + gitGlobalOpts + `\s+(commit|push)\b(.*)$`)
+	ghAPICmd   = regexp.MustCompile(cmdPrefix + `gh\s+api\b(.*)$`)
 	dryRe      = regexp.MustCompile(`\s--dry-run\b`)
 	pushDryRe  = regexp.MustCompile(`\s-n\b`)
-	ghWriteCmd = regexp.MustCompile(`^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\s+(?:pr\s+(?:comment|close|reopen|edit|ready)|issue\s+(?:create|comment|close|reopen|edit))\b(.*)$`)
-	ghPRCmd    = regexp.MustCompile(`^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\s+pr\s+(create|merge|review)\b(.*)$`)
+	ghWriteCmd = regexp.MustCompile(cmdPrefix + `gh\s+(?:pr\s+(?:comment|close|reopen|edit|ready)|issue\s+(?:create|comment|close|reopen|edit))\b(.*)$`)
+	ghPRCmd    = regexp.MustCompile(cmdPrefix + `gh\s+pr\s+(create|merge|review)\b(.*)$`)
 	prNumRe    = regexp.MustCompile(`^#?(\d{1,9})$`)
 	prURLRe    = regexp.MustCompile(`^https?://[^/\s]+/[^/\s]+/([A-Za-z0-9._-]{1,100})/pull/(\d{1,9})(?:[/?#].*)?$`)
 	repoArg    = regexp.MustCompile(`(?:^|\s)(?:-R|--repo)(?:\s+|=)['"]?[A-Za-z0-9._-]{1,100}/([A-Za-z0-9._-]{1,100})['"]?(?:\s|$)`)
 	repoName   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
+
+// gh api の引数のうち、値を取るもの（ghAPIAction が値を読み飛ばす）と、本文の項目（付いていれば既定のメソッドが POST）
+var (
+	ghAPIValueFlags = map[string]bool{"-X": true, "--method": true, "-f": true, "--raw-field": true, "-F": true, "--field": true,
+		"-H": true, "--header": true, "--input": true, "-q": true, "--jq": true, "-t": true, "--template": true,
+		"--hostname": true, "--cache": true, "-p": true, "--preview": true}
+	ghAPIBodyFlags = map[string]bool{"-f": true, "--raw-field": true, "-F": true, "--field": true, "--input": true}
+	ghAPIPulls     = regexp.MustCompile(`^/?repos/[^/\s]+/[^/\s]+/pulls/?$`)
+	ghAPIMerge     = regexp.MustCompile(`^/?repos/[^/\s]+/([^/\s]+)/pulls/(\d{1,9})/merge/?$`)
+)
+
+// ghAPIAction は、1 つのコマンドが gh api で PR を作る（POST repos/o/r/pulls）か、マージする（PUT repos/o/r/pulls/N/merge）か。
+// メソッドは -X・--method、なければ本文の項目（-f・-F・--input）があれば POST、なければ GET（gh api の既定）。
+// 読むだけ（GET）や --help は数えない。
+func ghAPIAction(seg string) (PRAction, bool) {
+	m := ghAPICmd.FindStringSubmatch(seg)
+	if m == nil {
+		return PRAction{}, false
+	}
+	method, endpoint, body := "", "", false
+	args := shellFields(m[1])
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--help" || a == "-h" {
+			return PRAction{}, false
+		}
+		flag, val, inline := strings.Cut(a, "=")
+		if !strings.HasPrefix(a, "--") { // -XPOST のような短いオプションの続けた値
+			flag, val, inline = a, "", false
+			if len(a) > 2 && a[0] == '-' && ghAPIValueFlags[a[:2]] {
+				flag, val, inline = a[:2], a[2:], true
+			}
+		}
+		if ghAPIValueFlags[flag] {
+			if !inline && i+1 < len(args) {
+				i++
+				val = args[i]
+			}
+			if flag == "-X" || flag == "--method" {
+				method = strings.ToUpper(val)
+			}
+			if ghAPIBodyFlags[flag] {
+				body = true
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if endpoint == "" {
+			endpoint = a
+		}
+	}
+	if method == "" {
+		method = "GET"
+		if body {
+			method = "POST"
+		}
+	}
+	switch {
+	case method == "POST" && ghAPIPulls.MatchString(endpoint):
+		return PRAction{"pr", ""}, true
+	case method == "PUT":
+		if mm := ghAPIMerge.FindStringSubmatch(endpoint); mm != nil {
+			repo := mm[1]
+			if !repoName.MatchString(repo) { // {repo} のような gh の置きかえ
+				repo = ""
+			}
+			return PRAction{"merge", repo + "#" + mm[2]}, true
+		}
+	}
+	return PRAction{}, false
+}
+
+// shellFields は、コマンドの引数をシェルのように語に分ける（'…' と "…" の中の空白では分けず、引用符は除く）。
+func shellFields(s string) []string {
+	var out []string
+	var cur strings.Builder
+	in, quote := false, rune(0)
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote, in = r, true
+		case unicode.IsSpace(r):
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	return out
+}
 
 // ghPRRef は gh pr merge・review の引数から相手の PR を「#11」か「repo#11」にする（番号か PR の URL のときだけ。
 // ブランチ名や引数なし（今のブランチの PR）は ""）。

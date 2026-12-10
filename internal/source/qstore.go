@@ -113,7 +113,15 @@ func (q *QStore) Load(emit func(*core.Builder)) error {
 	// 新しいほう（v2）を先に読み、同じ会話 ID は古いほうから読まない。
 	// /load で同じ会話（同じ conversation_id）が別のフォルダの行にも入るので、どちらの表も新しく保存した行から読む
 	// （v2 は updated_at、v1 は INSERT OR REPLACE で新しく保存した行ほど rowid が大きい）
-	if has(db, "conversations_v2") {
+	v2, err := has(db, "conversations_v2")
+	if err != nil {
+		return err
+	}
+	v1, err := has(db, "conversations")
+	if err != nil {
+		return err
+	}
+	if v2 {
 		r, err := db.Query(`SELECT key, conversation_id, value, created_at, updated_at FROM conversations_v2 ORDER BY updated_at DESC`)
 		if err != nil {
 			return err
@@ -129,7 +137,7 @@ func (q *QStore) Load(emit func(*core.Builder)) error {
 		errs.file(q.DB, r.Err())
 		r.Close()
 	}
-	if has(db, "conversations") {
+	if v1 {
 		r, err := db.Query(`SELECT key, value FROM conversations ORDER BY rowid DESC`)
 		if err != nil {
 			return err
@@ -421,10 +429,12 @@ func historyEntry(h any) (user, asst, meta core.Obj) {
 	return core.Map(m["user"]), core.Map(m["assistant"]), core.Map(m["request_metadata"])
 }
 
-func has(db *sql.DB, table string) bool {
+func has(db *sql.DB, table string) (bool, error) {
 	var n int
-	err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n)
-	return err == nil && n > 0
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil {
+		return false, err // 読めないデータベースを「表がない」にしない
+	}
+	return n > 0, nil
 }
 
 // qDefaultWindow は model_info がないときのコンテキストの上限（cli/chat/cli/model.rs の default_context_window）。

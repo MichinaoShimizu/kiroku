@@ -150,35 +150,40 @@ func EditDiff(name string, args any) *CodeEdit {
 	case "strReplace":
 		e.hunk(Str(in["oldStr"]), Str(in["newStr"]))
 	}
-	if len(e.Lines) == 0 && e.More == 0 {
+	if e.Added == 0 && e.Removed == 0 { // 何も変えていない（old_string と new_string が同じ・中身が空）
 		return nil
 	}
 	return e
 }
 
 // PatchDiff は、apply_patch のパッチ（*** Begin Patch 形式）を、ファイルごとの差分に分ける（Codex）。
-// 見出しの読み方は PatchLines と同じ。移したファイルは、移した先の名前にする。
+// 見出しは、字下げされていても読む（シェルのヒアドキュメントの中など）。ただし「+」「-」で始まる行と、
+// Update File の中の「 」で始まる行は、中身の行（Codex の apply-patch の streaming_parser.rs も、Update File の中では
+// 行の頭を削らずに見出しを探す）。移したファイルは、移した先の名前にする。
 func PatchDiff(patch string) []*CodeEdit {
 	if !strings.Contains(patch, "*** Begin Patch") {
 		return nil
 	}
 	var out []*CodeEdit
 	var cur *CodeEdit
+	update := false // cur が Update File のもの
 	for _, l := range strings.Split(patch, "\n") {
 		l = strings.TrimSuffix(l, "\r")
 		h := strings.TrimSpace(l)
+		header := l == "" || l[0] != '+' && l[0] != '-' && (l[0] != ' ' || !update)
 		switch {
-		case strings.HasPrefix(h, "*** Add File: "), strings.HasPrefix(h, "*** Update File: "), strings.HasPrefix(h, "*** Delete File: "):
+		case header && (strings.HasPrefix(h, "*** Add File: ") || strings.HasPrefix(h, "*** Update File: ") || strings.HasPrefix(h, "*** Delete File: ")):
 			cur = &CodeEdit{File: Runes(strings.TrimSpace(h[strings.Index(h, ": ")+2:]), EditFileMax), Tool: "apply_patch"}
+			update = strings.HasPrefix(h, "*** Update File: ")
 			if strings.HasPrefix(h, "*** Delete File: ") {
 				cur.add('@', "deleted")
 			}
 			out = append(out, cur)
-		case strings.HasPrefix(h, "*** Move to: "):
+		case header && strings.HasPrefix(h, "*** Move to: "):
 			if to := strings.TrimSpace(strings.TrimPrefix(h, "*** Move to: ")); cur != nil && to != "" {
 				cur.File = Runes(to, EditFileMax)
 			}
-		case strings.HasPrefix(h, "***"):
+		case header && strings.HasPrefix(h, "***"):
 		case cur == nil:
 		case strings.HasPrefix(l, "@@"):
 			cur.add('@', strings.TrimSpace(strings.TrimPrefix(l, "@@")))

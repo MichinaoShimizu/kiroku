@@ -3,7 +3,9 @@ package source
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/MichinaoShimizu/kiroku/internal/core"
@@ -19,6 +21,8 @@ const MaxCodeEditBytes = 8 << 20
 // CodeEdits は、1 つのセッションの履歴ファイル（Claude Code・Codex の JSONL。.zst も）から、AI が編集のツールで
 // ファイルを変えた差分を、書いた順に読む（kiroku serve の /edits。押したときだけ読み、覚えておかない）。
 // サブエージェントの会話（Claude Code の isSidechain）は親の流れに置けないので入れない。
+// 別の会話から写した行（Claude Code の /branch・--fork-session、Codex のフォーク・サブエージェントが写した親の履歴）は、
+// セッションを読むとき（LoadUnit）と同じ分け方で除き、そのセッション自身の編集だけを返す。
 // 上限を超えた分は捨て、捨てたかを返す。
 func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 	byID := map[string][]int{} // ツール呼び出しの ID → edits の番号（結果が失敗なら印を付ける）
@@ -47,7 +51,40 @@ func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 		}
 	}
 	last := 0.0 // 時刻のない行（Kiro CLI V2 の応答）は、直前の時刻（その回の依頼）に置く
+	stem := stemOf(path)
+	claudeCopies := newEditOrigins(path)
+	cf := &codexFile{path: path} // Codex: 親から写した行を見分ける（LoadUnit と同じ）
+	codex := func(e core.Obj) {
+		if core.Str(e["type"]) != "response_item" {
+			return
+		}
+		t, _ := core.ParseTS(e["timestamp"])
+		p := core.Map(e["payload"])
+		id := core.Str(p["call_id"])
+		switch core.Str(p["type"]) {
+		case "function_call":
+			var args any
+			json.Unmarshal([]byte(core.Str(p["arguments"])), &args)
+			push(id, t, core.PatchDiff(codexPatchText(core.Str(p["name"]), args))...)
+		case "custom_tool_call":
+			push(id, t, core.PatchDiff(codexPatchText(core.Str(p["name"]), core.Str(p["input"])))...)
+		case "local_shell_call":
+			push(id, t, core.PatchDiff(codexPatchText("local_shell", core.Map(p["action"])))...)
+		case "function_call_output", "custom_tool_call_output":
+			if _, ok := codexCallOutput(p["output"]); !ok {
+				failed(id)
+			}
+		}
+	}
 	err = core.ReadJSONL(path, func(e core.Obj) {
+		if typ := core.Str(e["type"]); codexKinds[typ] { // Codex
+			if typ == "session_meta" {
+				cf.meta(e)
+			} else {
+				cf.own(e, codex)
+			}
+			return
+		}
 		t, ok := core.ParseTS(e["timestamp"])
 		if !ok {
 			t, ok = core.ParseTS(core.Get(e, "data", "meta", "timestamp"))
@@ -58,6 +95,9 @@ func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 			t = last
 		}
 		if side, _ := e["isSidechain"].(bool); side {
+			return
+		}
+		if claudeCopies.copied(e, stem) { // Claude Code: 元の会話にある行の写し（元の会話の編集）
 			return
 		}
 		switch core.Str(e["kind"]) { // Kiro CLI (V2): {kind, data}
@@ -110,26 +150,46 @@ func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 					failed(core.Str(bm["tool_use_id"]))
 				}
 			}
-		case "response_item": // Codex
-			p := core.Map(e["payload"])
-			id := core.Str(p["call_id"])
-			switch core.Str(p["type"]) {
-			case "function_call":
-				var args any
-				json.Unmarshal([]byte(core.Str(p["arguments"])), &args)
-				push(id, t, core.PatchDiff(codexPatchText(core.Str(p["name"]), args))...)
-			case "custom_tool_call":
-				push(id, t, core.PatchDiff(codexPatchText(core.Str(p["name"]), core.Str(p["input"])))...)
-			case "local_shell_call":
-				push(id, t, core.PatchDiff(codexPatchText("local_shell", core.Map(p["action"])))...)
-			case "function_call_output", "custom_tool_call_output":
-				if _, ok := codexCallOutput(p["output"]); !ok {
-					failed(id)
-				}
-			}
 		}
 	})
+	cf.flush(codex)
 	return edits, cut, err
+}
+
+// editOrigins は、CodeEdits が Claude Code の写した行を見分けるための originCheck（Claude.LoadUnit と同じ突き合わせ）。
+// 元の会話のファイルは、同じフォルダの <ID>.jsonl と <ID>.jsonl.zst（kiroku archive のコピー）だけを探す
+// （CodeEdits はファイル 1 つから読むので、Units の一覧はない）。元の会話がない・読めない・その行がないときは数える。
+type editOrigins struct {
+	dir   string
+	o     claudeOrigins
+	check *originCheck
+}
+
+func newEditOrigins(path string) *editOrigins {
+	eo := &editOrigins{dir: filepath.Dir(path)}
+	eo.o.index = map[string][]string{}
+	eo.check = &originCheck{o: &eo.o, sets: map[string][]map[uint64]struct{}{}, found: map[string]bool{}, stamps: map[string]string{}}
+	return eo
+}
+
+// copied は、行 e（このファイルの会話は stem）が、元の会話にある行の写しか。
+func (eo *editOrigins) copied(e core.Obj, stem string) bool {
+	from := copiedFrom(e, stem) // sessionIDPattern に合う ID だけ（パスの記号を含まない）
+	if from == "" {
+		return false
+	}
+	eo.o.mu.Lock()
+	if _, ok := eo.o.index[from]; !ok {
+		var files []string
+		for _, ext := range []string{".jsonl", ".jsonl.zst"} {
+			if f := filepath.Join(eo.dir, from+ext); isFile(f) {
+				files = append(files, f)
+			}
+		}
+		eo.o.index[from] = files
+	}
+	eo.o.mu.Unlock()
+	return eo.check.copied(e, stem)
 }
 
 // CodeEditFile は、CodeEdits が読める履歴ファイルか（JSONL。SQLite は CodeEditsSQLite）。
@@ -156,11 +216,25 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 		return nil, false, err
 	}
 	defer db.Close()
+	// 読めないデータベース・表の形が違うなどの誤りは、そのまま返す（「会話がない」にしない）。行がないときだけ見つからない
 	value := ""
-	if has(db, "conversations_v2") {
-		_ = db.QueryRow(`SELECT value FROM conversations_v2 WHERE conversation_id = ? ORDER BY updated_at DESC LIMIT 1`, id).Scan(&value)
+	v2, err := has(db, "conversations_v2")
+	if err != nil {
+		return nil, false, err
 	}
-	if value == "" && has(db, "conversations") { // 古い表はフォルダごとの行で、会話 ID は中身にある。Load と同じく新しく保存した行から
+	if v2 {
+		err := db.QueryRow(`SELECT value FROM conversations_v2 WHERE conversation_id = ? ORDER BY updated_at DESC LIMIT 1`, id).Scan(&value)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, false, err
+		}
+	}
+	v1 := false
+	if value == "" {
+		if v1, err = has(db, "conversations"); err != nil {
+			return nil, false, err
+		}
+	}
+	if v1 { // 古い表はフォルダごとの行で、会話 ID は中身にある。Load と同じく新しく保存した行から
 		r, err := db.Query(`SELECT key, value FROM conversations ORDER BY rowid DESC`)
 		if err != nil {
 			return nil, false, err
@@ -168,7 +242,7 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 		for r.Next() {
 			var key, v string
 			if r.Scan(&key, &v) != nil {
-				continue
+				continue // 読めない行は飛ばす（Load と同じ）
 			}
 			var conv any
 			if json.Unmarshal([]byte(v), &conv) == nil && firstNonEmpty(core.Str(core.Map(conv)["conversation_id"]), key) == id {
@@ -176,7 +250,11 @@ func CodeEditsSQLite(dbPath, id string) (edits []core.CodeEdit, cut bool, err er
 				break
 			}
 		}
+		err = r.Err()
 		r.Close()
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	if value == "" {
 		return nil, false, os.ErrNotExist

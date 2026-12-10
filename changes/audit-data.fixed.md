@@ -1,0 +1,6 @@
+- Codex: MCP tool calls that were not run (you rejected or cancelled them, approval was unavailable in `codex exec`, or the app configuration or approval policy blocked them), and MCP calls that legacy rollouts record as failed in `mcp_tool_call_end`, no longer count as pull requests created or merged
+- Pull request actions: `gh api` requests that create a pull request (`POST .../pulls`) or merge one (`-X PUT .../pulls/N/merge`) are counted, and commands behind `env`, `time` or `command`, or with git's global options (`git --no-pager commit`, `git -C dir push`), are recognized; reading pull requests with `gh api` is not counted
+- Code changes: a forked session (Claude Code `/branch` and `--fork-session`, Codex forks and subagents) no longer shows the edits it copied from its parent, a context line in an `apply_patch` patch that looks like a header no longer starts a separate file, and an edit that changes nothing is left out
+- Code changes: a Kiro CLI (SQLite) database that can't be read is reported as an error instead of as a missing conversation
+- Codex: "Long conversations" finds the context window when a response's model differs from the turn's model (Codex 0.173 and later)
+- Kiro Crew: the placeholder "(No assistant response was recorded …)" that Crew before 0.14.0 stored as a reply is no longer shown or counted as one

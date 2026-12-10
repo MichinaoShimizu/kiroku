@@ -234,6 +234,61 @@ func TestCodexDeclinedCalls(t *testing.T) {
 	}
 }
 
+// Codex は、実行しなかった MCP のツールの呼び出し（人が断った・止めた、exec で承認できない、設定で止めた）の結果に、
+// success のない決まった文を書く（core/src/mcp_tool_call.rs の notify_mcp_tool_call_skip）。PR の操作に数えない。
+// legacy の版は mcp_tool_call_end の result（Err か isError）でも失敗がわかる。
+func TestCodexDeclinedMCPCalls(t *testing.T) {
+	home := t.TempDir()
+	n := 0
+	at := func() string { n++; return fmt.Sprintf("2026-10-06T00:%02d:%02d.000Z", n/60, n%60) }
+	call := func(id, name string) string {
+		return `{"timestamp":"` + at() + `","type":"response_item","payload":{"type":"function_call","name":"` + name + `","call_id":"` + id + `","arguments":"{\"owner\":\"o\",\"repo\":\"r\",\"pullNumber\":7}"}}`
+	}
+	out := func(id, text string) string {
+		return `{"timestamp":"` + at() + `","type":"response_item","payload":{"type":"function_call_output","call_id":"` + id + `","output":[{"type":"input_text","text":"` + text + `"}]}}`
+	}
+	end := func(id, result string) string {
+		return `{"timestamp":"` + at() + `","type":"event_msg","payload":{"type":"mcp_tool_call_end","call_id":"` + id + `","invocation":{"server":"github","tool":"merge_pull_request"},"duration":"0s","result":` + result + `}}`
+	}
+	writeCodex(t, home, "thr-mcp",
+		`{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"thr-mcp","timestamp":"2026-10-06T00:00:00.000Z","cwd":"/Users/me/project"}}`,
+		call("a", "mcp__github__merge_pull_request"), out("a", "user rejected MCP tool call"),
+		call("b", "mcp__github__create_pull_request"), out("b", "user cancelled MCP tool call"),
+		call("c", "mcp__github__merge_pull_request"), out("c", "MCP tool call cancelled before approval"),
+		call("d", "mcp__github__create_pull_request"), out("d", "MCP tool call cancelled: interactive approval is unavailable in exec mode"),
+		call("e", "mcp__github__merge_pull_request"), out("e", "MCP tool call blocked by app configuration"),
+		call("f", "mcp__github__create_pull_request"), out("f", "MCP tool call requires approval, but approval policy is never"),
+		// legacy の mcp_tool_call_end が失敗を示すもの（結果の文は決まった文でない）
+		call("g", "mcp__github__merge_pull_request"), end("g", `{"Err":"tool call failed"}`), out("g", "tool call failed"),
+		call("h", "mcp__github__create_pull_request"), end("h", `{"Ok":{"content":[{"type":"text","text":"422 Validation Failed"}],"isError":true}}`), out("h", "422 Validation Failed"),
+	)
+	b := find(load(t, &Codex{Home: home}), "thr-mcp")
+	if b == nil {
+		t.Fatal("thr-mcp がない")
+	}
+	if len(b.Outputs) != 0 {
+		t.Errorf("outputs = %+v, want なし（実行しなかった・失敗した MCP の呼び出しは数えない）", b.Outputs)
+	}
+
+	// 成功した mcp_tool_call_end（isError なし）のあとの結果は数える
+	home2 := t.TempDir()
+	writeCodex(t, home2, "thr-mcp-ok",
+		`{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"thr-mcp-ok","timestamp":"2026-10-06T00:00:00.000Z","cwd":"/Users/me/project"}}`,
+		call("i", "mcp__github__merge_pull_request"), end("i", `{"Ok":{"content":[{"type":"text","text":"merged"}]}}`), out("i", "merged"),
+	)
+	b = find(load(t, &Codex{Home: home2}), "thr-mcp-ok")
+	if b == nil {
+		t.Fatal("thr-mcp-ok がない")
+	}
+	var tot core.OutputTotal
+	for _, o := range b.Outputs {
+		tot.Add(o)
+	}
+	if tot.Merges != 1 {
+		t.Errorf("合計 = %+v, want マージ 1", tot)
+	}
+}
+
 func TestCodexDeclined(t *testing.T) {
 	for text, want := range map[string]bool{
 		"exec command rejected by user":               true,
@@ -247,6 +302,10 @@ func TestCodexDeclined(t *testing.T) {
 		"my own reason for declining":                 false,
 		"aborted by user":                             false,
 		"rejected by username lookup":                 false,
+		"user rejected MCP tool call":                 true,
+		"MCP tool call cancelled before approval":     true,
+		"user rejected MCP tool call because of x":    false,
+		"error: user cancelled MCP tool call":         false,
 		"":                                            false,
 	} {
 		if got := codexDeclined(text); got != want {

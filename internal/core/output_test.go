@@ -21,6 +21,7 @@ func TestOutputs(t *testing.T) {
 		{"Bash", Obj{"command": `git add -A && git commit -m "fix"`}, OutputTotal{Commits: 1, RanCommits: 1}},
 		{"Bash", Obj{"command": `git -C /repo commit -qm x && git push && gh pr create --title t`}, OutputTotal{Commits: 1, PRs: 1, RanCommits: 1, RanPushes: 1}},
 		{"Bash", Obj{"command": `git commit --dry-run`}, OutputTotal{}},
+		{"Bash", Obj{"command": `git --no-pager commit -m x`}, OutputTotal{Commits: 1, RanCommits: 1}},
 		{"Bash", Obj{"command": `git log --oneline | grep commit`}, OutputTotal{}},
 		{"Bash", Obj{"command": `echo "git commit"`}, OutputTotal{}},
 		{"mcp__github__create_pull_request", Obj{"title": "t"}, OutputTotal{PRs: 1}},
@@ -90,6 +91,34 @@ func TestPRActions(t *testing.T) {
 		{"Bash", cmd("git push -n origin x"), ""},
 		{"Bash", cmd("echo git commit; git log"), ""},
 		{"Bash", cmd(`gh pr create --body "run git push first"`), "pr"},
+		// gh api で PR を作る（POST …/pulls。-f・-F・--input があれば既定で POST）・マージする（PUT …/pulls/N/merge）
+		{"Bash", cmd(`gh api repos/o/app/pulls -f title='Fix login' -f head=fix -f base=main`), "pr"},
+		{"Bash", cmd(`gh api --method POST /repos/{owner}/{repo}/pulls --input pr.json`), "pr"},
+		{"Bash", cmd(`gh api -XPOST repos/o/app/pulls -F draft=true`), "pr"},
+		{"Bash", cmd(`gh api -X PUT repos/o/app/pulls/42/merge -f merge_method=squash`), "merge:app#42"},
+		{"Bash", cmd(`gh api --method=put repos/{owner}/{repo}/pulls/7/merge`), "merge:#7"},
+		{"Bash", cmd(`gh api -f title="a b" -f head=x repos/o/app/pulls`), "pr"},
+		// 読むだけの gh api は数えない
+		{"Bash", cmd(`gh api repos/o/app/pulls`), ""},
+		{"Bash", cmd(`gh api repos/o/app/pulls?state=open --paginate --jq '.[].number'`), ""},
+		{"Bash", cmd(`gh api -X GET repos/o/app/pulls -f state=open`), ""},
+		{"Bash", cmd(`gh api repos/o/app/pulls/42/merge`), ""},                        // マージ済みかを見るだけ（GET）
+		{"Bash", cmd(`gh api -f merge_method=squash repos/o/app/pulls/42/merge`), ""}, // POST はマージの API ではない
+		{"Bash", cmd(`gh api repos/o/app/pulls/42 -X PATCH -f state=closed`), ""},
+		{"Bash", cmd(`gh api -X POST repos/o/app/pulls --help`), ""},
+		{"Bash", cmd(`echo gh api -X POST repos/o/app/pulls -f title=x`), ""},
+		// env・time・command の前置き、git の全体のオプション
+		{"Bash", cmd(`env GH_TOKEN=x gh pr create --fill`), "pr"},
+		{"Bash", cmd(`time gh pr merge 5 --squash`), "merge:#5"},
+		{"Bash", cmd(`command gh pr comment 5 -b ok`), "ghop"},
+		{"Bash", cmd(`env GIT_EDITOR=true git commit --amend --no-edit && command git push`), "rancommit ranpush"},
+		{"Bash", cmd(`git --no-pager commit -m x`), "rancommit"},
+		{"Bash", cmd(`git -C /w/app -c user.name=bot commit -m x && git --git-dir=/w/.git --work-tree /w push`), "rancommit ranpush"},
+		{"Bash", cmd(`time git -P push origin main`), "ranpush"},
+		{"Bash", cmd(`git --help commit`), ""},
+		{"Bash", cmd(`git --no-pager log --grep commit`), ""},
+		{"Bash", cmd(`command -v git`), ""},
+		{"Bash", cmd(`environment git commit`), ""},
 	} {
 		var got []string
 		for _, a := range PRActions(c.name, c.input) {
@@ -140,6 +169,30 @@ func TestPRURLRejectsInvisible(t *testing.T) {
 	} {
 		if got := PRURL(in); got != want {
 			t.Errorf("PRURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// ResultFailed は、JSON の終了コード・success、文の終了コード、まだ動いている exec_command を失敗にする。
+func TestResultFailed(t *testing.T) {
+	for text, want := range map[string]bool{
+		`{"success": false, "output": "x"}`:                 true,
+		`{"success": "false"}`:                              true,
+		`{"success": true}`:                                 false,
+		`{"output": "ok", "metadata": {"exit_code": 1}}`:    true,
+		`{"output": "ok", "metadata": {"exit_code": 0}}`:    false,
+		`{"exitCode": 2}`:                                   true,
+		`{"exit_status": "0"}`:                              false,
+		"Exit code: 1\nOutput:\nboom":                       true,
+		"Exit code: 0\nOutput:\nfine":                       false,
+		"Process exited with code 3":                        true,
+		"Process running with session ID 12":                true,
+		"Output so far\nProcess running with session ID 12": true,
+		"plain text":        false,
+		`{"success": false`: false, // 読めない JSON は失敗にしない
+	} {
+		if got := ResultFailed(text); got != want {
+			t.Errorf("ResultFailed(%q) = %v, want %v", text, got, want)
 		}
 	}
 }
