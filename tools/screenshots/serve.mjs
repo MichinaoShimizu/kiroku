@@ -234,6 +234,24 @@ try {
     await kctx.close();
   }
 
+  // 390 px のスマホ：kiroku serve だけのもの（見出しの自動更新の点、流れの「Code changes」）があっても、横にはみ出さない。
+  // 以前は、見出しの一言が点の分だけ広がって検索のボタンを画面の外へ押し出し、流れの見出しのボタンも折り返さずにはみ出した
+  for (const locale of ["en-US", "ja-JP"]) {
+    const mctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale });
+    const pm = await mctx.newPage();
+    await openWithKey(pm, base);
+    await pm.waitForSelector(".run[data-sid]", { timeout: 15000 });
+    const width = () => pm.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    let [sw, iw] = await width();
+    check(`390 ${locale}: kiroku serve の画面が横にはみ出さない`, sw <= 390 && iw === 390, `${sw} / ${iw}`);
+    await pm.evaluate(() => select(DATA.filter(s => s.nFiles && s.prompts.length).at(-1).id));
+    await pm.waitForSelector("#panel .flowhd .fcode", { timeout: 5000 });
+    [sw, iw] = await width();
+    const fh = await pm.evaluate(() => { const f = document.querySelector("#panel .flowhd"), r = f.getBoundingClientRect(); return {in: [...f.children].every(c => c.getBoundingClientRect().right <= r.right + 1), sw: f.scrollWidth, cw: f.clientWidth}; });
+    check(`390 ${locale}: セッションを開いても横にはみ出さず、流れの見出しのボタン（Code changes を含む）は幅に収まる`, sw <= 390 && iw === 390 && fh.in && fh.sw <= fh.cw + 1, JSON.stringify({sw, iw, ...fh}));
+    await mctx.close();
+  }
+
   // 鍵のないブラウザ（同じコンピューターのほかのユーザーなど）は、案内だけを見る
   const fresh = await b.newContext();
   const q = await fresh.newPage();

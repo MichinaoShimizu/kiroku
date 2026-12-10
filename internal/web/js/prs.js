@@ -79,7 +79,10 @@ function prFlow(it){
     review: S.review === "fix" ? [t("Changes requested"), it.reviewed || it.updated, t("since the last review")] : [t("Review required"), Math.max(pushed, it.created || 0), t("since the last commit")],
     merge: S.merge === "fix" ? [t("Merge conflicts"), it.updated, t("since the last update")] : ready ? [t("Ready to merge"), it.reviewed || pushed, t("since the last review")] : [t("Waiting to merge"), pushed, t("since the last commit")],
   }[at];
-  return {S, at, label, since: since || 0, basis, kind: S[at] === "fix" ? "fix" : ready ? "ready" : "wait"};
+  // 止まっている段より後ろにも直すもの（コンフリクトなど）があれば、それも名前に足して「直すもの」に分ける（コピーのボタンが直しを頼むので）
+  const later = {checks: t("checks failing"), review: t("changes requested"), merge: t("merge conflicts")},
+    more = PR_STAGES.slice(PR_STAGES.indexOf(at) + 1).filter(k => S[k] === "fix").map(k => later[k]);
+  return {S, at, label: [label, ...more].join(" · "), since: since || 0, basis, kind: S[at] === "fix" || more.length ? "fix" : ready ? "ready" : "wait"};
 }
 // prAge は、止まってからの時間を短く（1 時間未満・N 時間・N 日）。now は秒
 function prAge(since, now){ if (!since || now < since) return ""; const h = (now - since) / 3600;
