@@ -648,6 +648,15 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 					if v, ok := core.Num(p["duration_ms"]); ok && v >= 0 {
 						s.Measure("turn_duration", t, v/1000)
 					}
+				case "mcp_tool_call_end":
+					// legacy の版が残す MCP のツールの呼び出しの終わり。result は Rust の Result（{"Err": 文} か {"Ok": {…, "isError": true}}）。
+					// 結果（function_call_output）には success がないので、失敗したものはここで PR の操作から外す
+					s.Agent(t)
+					if id := core.Str(p["call_id"]); prs.waiting(id) {
+						if r := core.Map(p["result"]); r["Err"] != nil || core.Map(r["Ok"])["isError"] == true {
+							prs.result(s, id, false, "", t)
+						}
+					}
 				case "turn_aborted":
 					s.Agent(t)
 					if core.Str(p["reason"]) == "interrupted" { // 人が止めた（replaced・review_ended・budget_limited は数えない）
@@ -1048,7 +1057,7 @@ var (
 	// codexEvents の 1 段めは読むもの、残りはわざと読まないもの
 	codexEvents = map[string]bool{
 		"user_message": true, "agent_message": true, "token_count": true, "thread_settings_applied": true, "entered_review_mode": true,
-		"task_complete": true, "turn_complete": true, "turn_aborted": true, "item_completed": true,
+		"task_complete": true, "turn_complete": true, "turn_aborted": true, "item_completed": true, "mcp_tool_call_end": true,
 
 		"exited_review_mode": true, "task_started": true, "turn_started": true, "item_started": true, "error": true, "warning": true,
 		"stream_error": true, "background_event": true, "session_configured": true, "shutdown_complete": true, "deprecation_notice": true,
@@ -1058,7 +1067,7 @@ var (
 		"thread_name_updated": true, "undo_started": true, "undo_completed": true, "plan_update": true, "turn_diff": true,
 		"exec_command_begin": true, "exec_command_output_delta": true, "exec_command_end": true, "terminal_interaction": true,
 		"exec_approval_request": true, "apply_patch_approval_request": true, "elicitation_request": true, "request_user_input": true,
-		"patch_apply_begin": true, "patch_apply_end": true, "mcp_tool_call_begin": true, "mcp_tool_call_end": true,
+		"patch_apply_begin": true, "patch_apply_end": true, "mcp_tool_call_begin": true,
 		"mcp_startup_update": true, "mcp_startup_complete": true, "mcp_list_tools_response": true,
 		"web_search_begin": true, "web_search_end": true, "image_generation_begin": true, "image_generation_end": true,
 		"view_image_tool_call": true, "get_history_entry_response": true, "list_custom_prompts_response": true, "list_skills_response": true,
@@ -1471,9 +1480,13 @@ func codexCallOutput(output any) (string, bool) {
 //   - 自動の承認のレビューが断った: 「automatic approval review denied the action」
 //   - フックが断った: 「rejected by configuration」
 //   - 人が止めた: 「aborted by user after 1.2s」、exec_command は「Wall time: 1.2 seconds\naborted by user」
+//   - MCP のツールの呼び出しを実行しなかった（core/src/mcp_tool_call.rs の notify_mcp_tool_call_skip。結果には success がない）:
+//     「user rejected MCP tool call」「user cancelled MCP tool call」「MCP tool call cancelled before approval」
+//     「MCP tool call cancelled: interactive approval is unavailable in exec mode」「MCP tool call blocked by app configuration」
+//     「MCP tool call requires approval, but approval policy is never」。これらは結果の文の全体
 //
 // 断った理由を人が書いたもの（自由な文）は見分けられないので数える。決まった文だけを、結果の文の先頭で見る。
-var codexDeclinedRe = regexp.MustCompile(`^(?:(?:(?:exec command |patch )?rejected by user|rejected by configuration|automatic approval review denied the action)\b|aborted by user after \d+\.\ds\b|Wall time: \d+\.\d seconds\naborted by user$)`)
+var codexDeclinedRe = regexp.MustCompile(`^(?:(?:(?:exec command |patch )?rejected by user|rejected by configuration|automatic approval review denied the action)\b|aborted by user after \d+\.\ds\b|Wall time: \d+\.\d seconds\naborted by user$|(?:user rejected MCP tool call|user cancelled MCP tool call|MCP tool call cancelled before approval|MCP tool call cancelled: interactive approval is unavailable in exec mode|MCP tool call blocked by app configuration|MCP tool call requires approval, but approval policy is never)$)`)
 
 // codexDeclined は、ツールの結果の文が、Codex が呼び出しを実行しなかったことを示すか。
 // Codex だけで見る（ほかのエージェントでは、ツールの出力がたまたまこの文で始まることがあり得るので core.ResultFailed には入れない）。
