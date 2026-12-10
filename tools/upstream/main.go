@@ -275,10 +275,7 @@ func githubLatestShape(repo string, shape *regexp.Regexp) func(*http.Client) (st
 	}
 }
 
-// githubVersion はリリースの tag_name（v0.14.0）から版（0.14.0）を取る。版の形でなければ失敗する。
-func githubVersion(b []byte) (string, error) { return githubTag(b, semver) }
-
-// githubTag は githubVersion と同じで、版の形を shape で確かめる。
+// githubTag はリリースの tag_name（v0.14.0）から版（0.14.0）を取る。版の形が shape に合わなければ失敗する。
 func githubTag(b []byte, shape *regexp.Regexp) (string, error) {
 	var m struct {
 		Tag string `json:"tag_name"`
