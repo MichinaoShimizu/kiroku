@@ -472,7 +472,9 @@ function skFit(svg){
     while (fi < nf - 1 && !ts.every(tx => { const F = skForms(tx); if (F.length) skSet(tx, F[Math.min(fi, F.length - 1)]); return fits(tx); })) fi++;
     ts.forEach((tx, j) => { const y = ys[j], mid = +tx.dataset.mid, lx = +tx.getAttribute("x"), F = skForms(tx); tx.setAttribute("y", y.toFixed(1));
       if (F.length){ skSet(tx, F[Math.min(fi, F.length - 1)]); const name = String(F[0][0]); // 名前だけでも入らなければ、入るまで詰める（名前の全体は節の吹き出しと、狭い画面の一覧に）
-        for (let n = name.length - 1; n >= 4 && !fits(tx); n--) skSet(tx, [name.slice(0, n) + "…", ""]); }
+        tx.removeAttribute("visibility");
+        for (let n = name.length - 1; n >= 1 && !fits(tx); n--) skSet(tx, [name.slice(0, n) + "…", ""]);
+        if (!fits(tx)) tx.setAttribute("visibility", "hidden"); } // 1 字でも入らない（書体が広い）ときは出さない
       if (Math.abs(y - off - mid) > 2){ const ln = document.createElementNS("http://www.w3.org/2000/svg", "path"); ln.setAttribute("class", "sklead");
         ln.setAttribute("d", `M${tx.dataset.ex} ${mid.toFixed(1)} L${tx.dataset.c === "0" ? lx + 2 : lx - 2} ${(y - off).toFixed(1)}`); tx.before(ln); } }); }); }
 // skBack は、サンキーの名前（エージェント・プロジェクト・成果）の後ろに、カードの地の色の丸い札を敷く（色の帯の上に字が直接乗らないように）。

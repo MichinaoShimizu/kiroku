@@ -1041,7 +1041,7 @@ async function run(env) {
         const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, px = x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1), all = [...svg.querySelectorAll("text.skf")];
         const ts = all.filter(x => x.getAttribute("visibility") !== "hidden"), nl = [...svg.querySelectorAll("text.skt, text.skh")];
         const out = ts.filter(x => { const b = x.getBBox(); return !b.width || b.x + b.width > +x.dataset.xmax + .5; }).map(x => x.textContent);
-        const side = [...svg.querySelectorAll("text.skt[data-lo]")].filter(x => { const b = x.getBBox(); return b.x < +x.dataset.lo - 1 || b.x + b.width > +x.dataset.hi + 1; }).map(x => x.textContent);
+        const side = [...svg.querySelectorAll("text.skt[data-lo]")].filter(x => x.getAttribute("visibility") !== "hidden").filter(x => { const b = x.getBBox(); return b.x < +x.dataset.lo - 1 || b.x + b.width > +x.dataset.hi + 1; }).map(x => x.textContent);
         const sk = [...svg.querySelectorAll("text.skt")], over = [];
         sk.forEach((a, i) => sk.slice(i + 1).forEach(b => { if (a.dataset.c !== b.dataset.c) return; const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.top < q.bottom - 1 && q.top < r.bottom - 1) over.push(`${a.textContent} / ${b.textContent}`); }));
         return {k: +k.toFixed(3), n: ts.length, of: all.length, small: ts.concat(nl).map(px).filter(v => v < 10.9), out, side, over, shown: ts.map(x => x.textContent)}; });
