@@ -443,6 +443,14 @@ var limitText = regexp.MustCompile(`(?i)usage limit|limit reached|limit will res
 // 出典: https://code.claude.com/docs/en/interactive-mode （Wait for a usage limit to reset）
 var notLimitText = regexp.MustCompile(`(?i)not your usage limit|temporarily limiting requests|context limit reached|usage limit (?:has )?reset\b`)
 
+// creditText は、利用上限のエラーのうち、Console の前払いクレジットが尽きたもの（"Credit balance is too low"・"Credit balance too low · Add funds: …"）。
+// 時間がたっても解除されず、クレジットを足すまで続く。サブスクリプションの "Usage credits ran out" は含めない。
+// 出典: https://code.claude.com/docs/en/errors （Credit balance is too low）
+var creditText = regexp.MustCompile(`(?i)credit balance (?:is )?too low`)
+
+// IsCreditLimit は、利用上限のエラー文が、前払いのクレジットが尽きたものかどうか。
+func IsCreditLimit(text string) bool { return IsLimitError(text) && creditText.MatchString(text) }
+
 // IsLimitError は、文が利用上限のエラーかどうか。
 func IsLimitError(text string) bool {
 	return limitText.MatchString(text) && !notLimitText.MatchString(text)

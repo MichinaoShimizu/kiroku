@@ -19,6 +19,8 @@ function tph(s, vars){
     if (!m || !vars || !Object.prototype.hasOwnProperty.call(vars, m[1])) return esc(x);
     const v = vars[m[1]]; return v && typeof v === "object" ? v.h : esc(v); }).join("");
 }
+// srSay は、検索結果の数を読み上げる（ページにいつもある、見えない role=status に入れる）。打っているあいだは読み上げず、手が止まってから 1 度だけ
+function srSay(text){ clearTimeout(srSay.h); const n = $("#srst"); if (!n) return; if (!text){ n.textContent = ""; return; } srSay.h = setTimeout(() => { n.textContent = text; }, 600); }
 const SR_FIRST = 10, SR_STEP = 50; // 検索結果は、はじめに 10 件、「もっと見る」で 50 件ずつ
 function searchPanel(){
   const R = $("#sres"), q = st.q, nS = st.srN || SR_FIRST, nC = st.scN || SR_FIRST;
@@ -49,6 +51,7 @@ function searchPanel(){
       <section class="panel">${panelH(null, esc(t("Commits · {n}", {n: cs.length})))}
         ${cs.length ? cs.slice(0, nC).map(crow).join("") + more("srmC", nC, cs.length) : noneH(esc((META.git || []).length ? t("No matching commits.") : t("No Git commits were loaded.")))}</section>
     </div>`;
+  srSay(t("Search results: {s}, {c}", {s: plural(ss.length, "session"), c: plural(cs.length, "commit")}));
   // もっと見る：足した最初の結果へフォーカスを移す（押したボタンは消えるので）
   const grow = (k, n, sel) => { const b = R.querySelector(sel === "s" ? "#srmS" : "#srmC"); if (!b) return;
     b.onclick = () => { st[k] = n + SR_STEP; searchPanel(); const f = R.querySelectorAll(`.srow[data-${sel}]`)[n]; if (f) f.focus(); }; };
