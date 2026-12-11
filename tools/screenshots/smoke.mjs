@@ -72,7 +72,10 @@ async function legendHint(p, env, check, by) {
   check(`${tag}スマホ（ダミーデータ）では、凡例のチップが横にはみ出し、数を出す`, h0.over && h0.shown, JSON.stringify(h0));
   if (h0.shown){
     // 押すと、次の隠れたチップ（名前の見えていなかった最初のもの）を並びの左端にそろえて送る。チップの途中で止めない
-    await p.locator("#legend .lmore").click(); await p.waitForTimeout(700);
+    await p.locator("#legend .lmore").click();
+    // スクロールが動き出して、止まるまで待つ（決まった時間では、遅い CI でまだ動いていることがある。動かないままなら 300 フレームで諦める）
+    await p.evaluate(() => new Promise(ok => { const r = document.querySelector("#legend .lrow"); const x0 = r.scrollLeft; let last = x0, same = 0, n = 0;
+      const tick = () => { const x = r.scrollLeft; same = x === last ? same + 1 : 0; last = x; if ((x !== x0 && same >= 10) || ++n > 300) ok(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }));
     const al = await p.evaluate(k => { const r = document.querySelector("#legend .lrow"), c = [...r.querySelectorAll(".chip")].find(x => x.dataset.k === k), rb = r.getBoundingClientRect(), cb = c.getBoundingClientRect();
       return {left: r.scrollLeft, end: r.scrollLeft + r.clientWidth >= r.scrollWidth - 2, dx: Math.round(cb.left - rb.left)}; }, h0.first);
     check(`${tag}数を押すと、次の隠れたチップが並びの左端にそろう（並びの終わりに着いたときは、そのチップが見える）`, al.left > 0 && (Math.abs(al.dx) <= 1 || (al.end && al.dx >= 0)), JSON.stringify(al));
