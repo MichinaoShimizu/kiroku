@@ -197,7 +197,7 @@ func TestCodexReportsUnreadableFiles(t *testing.T) {
 }
 
 // 小さくても大きくふくらむ Codex の .zst（展開爆弾）は、core.MaxZstd でほどくのをやめ、読めないファイルとして知らせる。
-// ほかの会話と、上限までに読めた分はふつうに出す。
+// ほかの会話はふつうに出し、爆弾のファイルの会話は出さない。
 func TestCodexReportsZstdBomb(t *testing.T) {
 	old := core.MaxZstd
 	core.MaxZstd = 1 << 20
@@ -215,7 +215,8 @@ func TestCodexReportsZstdBomb(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "thr-bomb") || !strings.Contains(err.Error(), "decompressed size exceeds the limit of 1 MiB") {
 		t.Errorf("Load のエラー = %v, want 爆弾のファイル", err)
 	}
-	if !slices.Contains(ids, "thr-main") || !slices.Contains(ids, "thr-new") || !slices.Contains(ids, "thr-bomb") {
+	// 爆弾のファイルからは何も読まない（上限までの分を出すと、読めないと言ったファイルの中身が画面に出て、何 GiB も使う）
+	if !slices.Contains(ids, "thr-main") || !slices.Contains(ids, "thr-new") || slices.Contains(ids, "thr-bomb") {
 		t.Errorf("読めた会話 = %v", ids)
 	}
 }

@@ -204,7 +204,7 @@ func ReadJSONLBad(path string, fn func(Obj), bad *int) error {
 	}
 	defer f.Close()
 	if strings.HasSuffix(path, ".zst") {
-		d, err := NewZstdReader(f)
+		d, err := NewZstdFileReader(f)
 		if err != nil {
 			return err
 		}
@@ -212,6 +212,27 @@ func ReadJSONLBad(path string, fn func(Obj), bad *int) error {
 		return readJSONLFrom(d, fn, bad)
 	}
 	return readJSONLFrom(f, fn, bad)
+}
+
+// NewZstdFileReader は、.zst のファイルを、ほどいた大きさが MaxZstd に収まるときだけ読む NewZstdReader。
+// 収まらなければ ErrZstdTooLarge を返し、行を 1 つも渡さない。上限まで読んでから知らせると、数百 KB の展開爆弾でも
+// 1 GiB 分の行を読んで覚え、何 GiB ものメモリと何十秒もかけたうえ、読めないと言ったファイルの中身を画面に出していた。
+// 先に中身を捨てながら最後までほどいて大きさを確かめる（ほどくのは JSON を読むよりずっと速い。200 MiB で 0.1 秒ほど）。
+// ほかの読めなさ（壊れた .zst）は、今までどおり読めたところまでを読む。
+func NewZstdFileReader(f *os.File) (*ZstdReader, error) {
+	z, err := NewZstdReader(f)
+	if err != nil {
+		return nil, err
+	}
+	_, err = io.Copy(io.Discard, z)
+	z.Close()
+	if errors.Is(err, ErrZstdTooLarge) {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return NewZstdReader(f)
 }
 
 // MaxLine は 1 行の上限（バイト）。壊れたファイルやわざと作ったファイルで、メモリを使い切らないため。

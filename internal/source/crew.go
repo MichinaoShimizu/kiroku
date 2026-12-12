@@ -480,7 +480,7 @@ func crewFilePrivate(path string) bool {
 	defer f.Close()
 	var src io.Reader = f
 	if strings.HasSuffix(path, ".zst") {
-		d, err := core.NewZstdReader(f)
+		d, err := core.NewZstdFileReader(f)
 		if err != nil {
 			return true
 		}
@@ -534,7 +534,7 @@ func crewJSONL(path string, fn func(core.Obj)) error {
 	defer f.Close()
 	var src io.Reader = f
 	if strings.HasSuffix(path, ".zst") {
-		d, err := core.NewZstdReader(f)
+		d, err := core.NewZstdFileReader(f)
 		if err != nil {
 			return err
 		}
