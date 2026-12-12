@@ -123,6 +123,7 @@ func collectCached(all []source.Source, want map[string]bool, gap int, cache *lo
 			}
 		}
 	}
+	handoff := kasHandoffCredits(picked, func(i int) []loaded { return res[i].outs }, claimed)
 	for i, s := range picked {
 		n, dup, archived, oldest := 0, 0, 0, 0.0
 		var ids []string
@@ -147,6 +148,10 @@ func collectCached(all []source.Source, want map[string]bool, gap int, cache *lo
 			}
 			n++
 			if sess := o.sess; sess != nil {
+				if cs := handoff[o.claim]; o.claim != "" && len(cs) > 0 {
+					sess = withCredits(sess, cs)
+					delete(handoff, o.claim) // 同じ鍵の写しが 2 つあっても 1 度だけ
+				}
 				if o.key != "" && withheld[s.Family()+"\x00"+o.key] || o.claim != "" && withheldClaims[o.claim] {
 					// 写しを隠す。sess は kiroku serve のキャッシュにあり、前の画面のデータとしても読まれているので変えない
 					data = append(data, source.HideWithheld(sess))
@@ -195,6 +200,43 @@ func collectCached(all []source.Source, want map[string]bool, gap int, cache *lo
 	cache.setWithheld(withheld, withheldClaims, unsure)
 	sort.SliceStable(data, func(i, j int) bool { return data[i].Start < data[j].Start })
 	return data, rep
+}
+
+// kasHandoffCredits は、Kiro Crew の会話が譲る（Yield）KAS の会話の Kiro IDE / CLI (V3) のセッション（"kiro-ide:" の Claim）に
+// クレジットがないとき、譲って落とす Crew のセッションのクレジット（Claim の鍵ごと）。Kiro Crew 0.15.0 は KAS の会話のクレジットを
+// 会話の記録ではなく使用量の行から数え（usage_store.py の _RECORD_KEEPING_HARNESSES）、KAS の会話の記録にクレジットがないことがあるので、
+// 譲っても Crew の行のクレジットは残す。V3 のセッションにクレジットがあれば、同じターンのものなので足さない（2 度数えない）。
+func kasHandoffCredits(picked []source.Source, outs func(int) []loaded, claimed map[string]bool) map[string][]core.Credit {
+	has := map[string]bool{} // クレジットのある Claim したセッション
+	for i := range picked {
+		for _, o := range outs(i) {
+			if o.claim != "" && o.sess != nil && len(o.sess.CEv) > 0 && o.sess.Credits != 0 {
+				has[o.claim] = true
+			}
+		}
+	}
+	out := map[string][]core.Credit{}
+	for i := range picked {
+		for _, o := range outs(i) {
+			if o.sess == nil || o.sess.Source != "Kiro Crew" || !strings.HasPrefix(o.yield, "kiro-ide:") || !claimed[o.yield] || has[o.yield] {
+				continue
+			}
+			out[o.yield] = append(out[o.yield], o.sess.CEv...)
+		}
+	}
+	return out
+}
+
+// withCredits は、s にクレジット cs を足した写し（s は kiroku serve のキャッシュにあるので変えない）。
+func withCredits(s *core.Session, cs []core.Credit) *core.Session {
+	c := *s
+	c.CEv = append(append([]core.Credit(nil), s.CEv...), cs...)
+	total := 0.0
+	for _, x := range c.CEv {
+		total += x.V
+	}
+	c.Credits = core.Round(total, 3)
+	return &c
 }
 
 // crewScanName は、選んでいない Kiro Crew の記録を、中身を残さない会話の写しを隠すために調べたときの「Data sources」の名前。
