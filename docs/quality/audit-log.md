@@ -50,7 +50,7 @@ A full run two days after the last one, at v5.4.0 (#605 the previous audit's fix
 | govulncheck | clean; OSV over all modules: 0 advisories. govulncheck raised to v1.11.0 |
 | Reproducible build of v5.4.0 | matches (linux/amd64) |
 | Coverage by package | archive 85.5% (0), cli 90.5% (+2.0), core 87.4% (+7.2), gitlog 94.6% (0), report 89.3% (0), source 94.5% (+0.2), web 91.9% (0); tools/upstream 55.1% (+3.7) |
-| Benchmark, BenchmarkLarge | pending (run once the machine is idle) |
+| Benchmark, BenchmarkLarge (median of 3, load about 1.4) | within ±15% of the last run: read 813 → 770 ms (−5%), aggregate 353 → 383 ms (+8%; runs 355–431 ms), render 227 → 242 ms (+7%), disk 132 → 131 ms. Memory unchanged (read 955 MB, disk 256 MB) |
 | Stale PRs, issues, Dependabot | #588 (maintainer's, no activity since 11-27); Dependabot #596, #597 and #608, green and safe to merge per I; issue #593 (upstream) |
 
 ### Findings
