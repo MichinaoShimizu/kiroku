@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MichinaoShimizu/kiroku/internal/source"
 )
@@ -141,7 +142,8 @@ func TestDiskCacheWhereIsTerminalSafe(t *testing.T) {
 	quietLog(t)
 	root := t.TempDir()
 	writeClaudeHistory(t, root, 1, 1)
-	t.Setenv("KIROKU_CACHE_DIR", filepath.Join(t.TempDir(), "c\x1b]0;owned\x07"))
+	cdir := filepath.Join(t.TempDir(), "c\x1b]0;owned\x07")
+	t.Setenv("KIROKU_CACHE_DIR", cdir)
 	var out strings.Builder
 	logw = &out
 	fs := newFS("serve", "")
@@ -155,6 +157,12 @@ func TestDiskCacheWhereIsTerminalSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	load()
+	// 裏の保存が終わるのを待つ（終わる前に TempDir を消すと、書きかけのファイルが残って消せずに落ちる）
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(cdir, "kiroku", diskCacheFile)); err == nil {
+			break
+		}
+	}
 	if !strings.Contains(out.String(), "saves what it reads to") {
 		t.Fatalf("log = %q (the test checks nothing)", out.String())
 	}
