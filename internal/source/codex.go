@@ -1107,7 +1107,9 @@ var (
 		"collab_agent_spawn_begin": true, "collab_agent_spawn_end": true, "collab_agent_interaction_begin": true, "collab_agent_interaction_end": true,
 		"collab_waiting_begin": true, "collab_waiting_end": true, "collab_close_begin": true, "collab_close_end": true,
 		"thread_goal_updated": true, "sub_agent_activity": true,
-		// 自動の承認のレビュー（guardian）の応答の使用量。モデル（codex-auto-review）の料金が公開されていないので数えない
+		// 自動の承認のレビュー（guardian）の応答の使用量。数えない。モデルはたいてい codex-auto-review（料金が公開されていない）だが、
+		// 親のモデルのこともある（guardian-reviewer の model.rs の select_review_model）。自分の rollout を書くレビュー役（guardian の
+		// サブエージェント、そちらで数える）もあるので、数えるならその応答を除く必要がある（docs/sources.md）
 		"raw_response_completed": true,
 	}
 	// codexItems の 1 段めは読むもの、残りはわざと読まないもの
