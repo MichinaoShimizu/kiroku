@@ -1,0 +1,1 @@
+- Reading a large Codex fork or subagent file that has no `thread_settings_applied` marker no longer keeps the whole file in memory while waiting for the marker
