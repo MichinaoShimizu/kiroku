@@ -112,14 +112,33 @@ e2e_run() {
   export KIROKU_FAKE_NOW
   echo "KIROKU_FAKE_NOW=$KIROKU_FAKE_NOW"
   work=$(mktemp -d) || return 1
+  # 書体を CI に寄せる。CI の Ubuntu のランナーには Inter・Roboto・JetBrains Mono がなく、画面は Arial の代わりの Liberation Sans
+  # （playwright install --with-deps が入れる）と DejaVu Sans Mono で出る。手元にそれらの書体があると、文字の幅が変わって折り返しや
+  # はみ出しの確かめが CI と食い違うので、ブラウザ（node が起こす Chromium）にだけ、システムの設定にそれらを使わない設定を足した
+  # fontconfig を渡す（Linux だけに効く。Liberation Sans まで外すと DejaVu Sans になり、CI の時刻でも月のマスの数がはみ出す）
+  cat >"$work/fonts.conf" <<'FONTS'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <selectfont>
+    <rejectfont>
+      <pattern><patelt name="family"><string>Inter</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Inter Display</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Roboto</string></patelt></pattern>
+      <pattern><patelt name="family"><string>JetBrains Mono</string></patelt></pattern>
+    </rejectfont>
+  </selectfont>
+</fontconfig>
+FONTS
   sh tools/screenshots/run.sh --html "$work/kiroku.html" &&
-    node tools/screenshots/smoke.mjs "$work/kiroku.html" &&
+    FONTCONFIG_FILE="$work/fonts.conf" node tools/screenshots/smoke.mjs "$work/kiroku.html" &&
     python3 -I tools/screenshots/hostile.py "$work/hostile" &&
     TZ=UTC go run ./tools/html --no-open --sources claude --claude-root "$work/hostile/fx/projects" --week 2026-10-05 -o "$work/xss.html" &&
-    node tools/screenshots/xss.mjs "$work/xss.html" &&
+    FONTCONFIG_FILE="$work/fonts.conf" node tools/screenshots/xss.mjs "$work/xss.html" &&
     go build -o "$work/kiroku" . &&
     python3 -I tools/screenshots/gen.py "$work/gen" >/dev/null &&
-    node tools/screenshots/serve.mjs "$work/kiroku" "$work/gen"
+    FONTCONFIG_FILE="$work/fonts.conf" node tools/screenshots/serve.mjs "$work/kiroku" "$work/gen"
   rc=$?
   rm -rf "$work"
   return $rc

@@ -257,13 +257,18 @@ To run the same thing as CI's `e2e` locally, you need Node.js and Playwright.
 
 ```bash
 (cd tools/screenshots && npm ci --ignore-scripts && npx playwright install chromium)
+export KIROKU_FAKE_NOW=2026-10-14T15:00:00+09:00   # the time CI's e2e uses (optional; the same value for both commands)
 sh tools/screenshots/run.sh --html /tmp/kiroku.html
 node tools/screenshots/smoke.mjs /tmp/kiroku.html   # prints ok or FAIL for each check, and exits with code 1 if any failed
 ```
 
 `sh tools/check.sh --e2e` runs this and the XSS check as the `e2e` job does. `smoke.mjs` and `xss.mjs` honor `CHROMIUM` like `capture.mjs`.
 
-The dummy data is made relative to "now", so the e2e pins it: CI's `e2e` job sets `KIROKU_FAKE_NOW` (an ISO 8601 time with an offset, such as `2026-10-14T15:00:00+09:00`), `gen.py` and `mkgit.py` use it as "now", and `smoke.mjs` starts the browser's clock at the same time. `tools/check.sh --e2e` reads the value from `ci.yml`; pass `KIROKU_FAKE_NOW` yourself to try another time. Without it, the commands above use the current time. `run.sh` and `check.sh --e2e` refuse a time later than the real clock, or one without a UTC offset (`tools/screenshots/fakenow.py`): kiroku drops timestamps more than a day ahead of the real clock as implausible, so part of the dummy data would silently go missing and dozens of checks would fail like product bugs.
+`smoke.mjs` waits for what each action should change (the period heading, the opened session, a dialog's `open`, `aria-pressed`, the app's state), not for a fixed time; only checks that something must *not* happen still pause for 300 ms. The page's `requestAnimationFrame` is replaced by Playwright's fake clock, so "wait a few frames" goes through `waitForFunction`, which Playwright polls on real frames.
+
+Fonts change line breaks and overflow. CI's Ubuntu runner has no Inter, Roboto or JetBrains Mono, so the view falls back to Liberation Sans (installed by `playwright install --with-deps`) and DejaVu Sans Mono. On Linux, `check.sh --e2e` gives the browser a fontconfig file (`FONTCONFIG_FILE`, only for the `node` steps) that includes the system configuration and rejects Inter, Inter Display, Roboto and JetBrains Mono, so a machine with those fonts sees what CI sees. Running `smoke.mjs` yourself uses your fonts; when it disagrees with CI, check with `check.sh --e2e`. (Rejecting Liberation Sans as well would fall back to the wider DejaVu Sans, which CI doesn't use; numbers in the month cells then overflow even at CI's time.)
+
+The dummy data is made relative to "now", so the e2e pins it: CI's `e2e` job sets `KIROKU_FAKE_NOW` (an ISO 8601 time with an offset, such as `2026-10-14T15:00:00+09:00`), `gen.py` and `mkgit.py` use it as "now", and `smoke.mjs` starts the browser's clock at the same time. `tools/check.sh --e2e` reads the value from `ci.yml`; pass `KIROKU_FAKE_NOW` yourself to try another time. Without it, the commands above use the current time; the checks are written to pass at any time (including a Monday morning in Japan, when this week has no records yet: the steps that need sessions go to the latest week with records, and the ones about a week in progress are skipped), but CI only runs the fixed time. `run.sh` and `check.sh --e2e` refuse a time later than the real clock, or one without a UTC offset (`tools/screenshots/fakenow.py`): kiroku drops timestamps more than a day ahead of the real clock as implausible, so part of the dummy data would silently go missing and dozens of checks would fail like product bugs.
 
 This only checks that things work. Clarity and wording are checked with the scenarios in [usability.md](usability.md).
 

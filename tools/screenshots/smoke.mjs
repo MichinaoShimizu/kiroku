@@ -1,12 +1,16 @@
 // 画面の大事な流れが動くかを、ダミーデータの HTML をブラウザで操作して確かめる（CI の e2e）。
+//   sh tools/check.sh --e2e   # CI と同じ: 決まった時刻（ci.yml の KIROKU_FAKE_NOW）でダミーデータを作り、CI と同じ書体で回す
+//   export KIROKU_FAKE_NOW=2026-10-14T15:00:00+09:00   # ダミーデータとブラウザの時計に同じ時刻を渡す（run.sh と smoke.mjs の両方に）
 //   sh tools/screenshots/run.sh --html /tmp/kiroku.html && node tools/screenshots/smoke.mjs /tmp/kiroku.html
+// KIROKU_FAKE_NOW がなければ、どちらも今の時刻で動く（どの曜日・時刻でも通るように書いているが、CI が毎回確かめるのは決まった時刻だけ）。
+// 手元にある書体（Inter など）でも結果が変わることがある。CI と食い違ったら tools/check.sh --e2e で確かめる。
 // Playwright が必要（このディレクトリで npm ci --ignore-scripts と npx playwright install chromium。版は package.json で固定）。
 // 見るのは「動くか」だけで、見た目や言葉の良し悪しは docs/usability.md のテストで確かめる。
 import { chromium } from "playwright";
 import path from "node:path";
 
 const html = process.argv[2];
-if (!html) { console.error("使い方: node smoke.mjs <kiroku.html>"); process.exit(2); }
+if (!html) { console.error("使い方: node smoke.mjs <kiroku.html>（HTML を作った run.sh と同じ KIROKU_FAKE_NOW で。ふつうは sh tools/check.sh --e2e）"); process.exit(2); }
 const url = "file://" + path.resolve(html);
 // KIROKU_FAKE_NOW（例: 2026-03-01T08:00:00+09:00）があれば、ブラウザの時計をその時刻から進める。ダミーデータ（gen.py・mkgit.py）も
 // 同じ時刻を「今」として作るので、e2e を走らせた日付や時刻で結果が変わらない（tools/check.sh と CI は決まった時刻を渡す）
@@ -36,6 +40,13 @@ async function clickableRun(p) {
 
 // loaded は、開いたページが期間の見出しとサマリーを描き終えるまで待つ（決まった時間だけ待つ代わりに）
 const loaded = p => p.waitForFunction(() => document.querySelector("#rd") && document.querySelector("#rd").textContent.trim() !== "" && document.querySelector("#review .stat"));
+// nextFrames は、画面を 2 フレーム描くまで待つ（同期で描き直す操作のあと、スクロールの出来事や次のフレームでの手直しが済むまで。決まった時間だけ待つ代わりに）。
+// ページの requestAnimationFrame は時計（clock.install）が偽物に替えていて、本当のフレームとそろわないので、Playwright が元のものでまわす waitForFunction で数える
+const nextFrames = p => p.waitForFunction(() => { const n = (window.__smokeFrames || 0) + 1; window.__smokeFrames = n % 3; return n === 3; });
+// switchView は、表示（カレンダー / サマリー）を切りかえ、切りかわったこと（body の data-view と押したボタン）を待つ。そのあと 2 フレーム描かせる
+const switchView = async (p, v) => { await p.locator(`#view button[data-v="${v}"]`).click();
+  await p.waitForFunction(v => document.body.dataset.view === v && document.querySelector(`#view button[data-v="${v}"]`).getAttribute("aria-pressed") === "true", v);
+  await nextFrames(p); };
 
 // openContext は、画面の幅 env・言語 locale のブラウザを開く。スクリプトのエラーは errors に、CSP に止められたものは csp にためる
 async function openContext(env, locale, csp) {
@@ -57,15 +68,15 @@ async function openContext(env, locale, csp) {
 // 数は名前の見えていないチップの数。札は並びに重ねず右に場所を取り、見えているチップの時間を隠さない。押すと次の隠れたチップを左端にそろえて送る。
 // Tab で来たチップ（一部だけ見えていたものも）は並びの中に全部見え、最後のチップなら並びの終わりまで送る
 async function legendHint(p, env, check, by) {
-  const pause = () => p.waitForTimeout(300), tag = `${by === "source" ? "Agent" : "Project"}: `;
-  await p.evaluate(v => { const s = document.querySelector("#cb2"); s.value = v; s.dispatchEvent(new Event("change")); }, by); await pause();
+  const tag = `${by === "source" ? "Agent" : "Project"}: `;
+  await p.evaluate(v => { const s = document.querySelector("#cb2"); s.value = v; s.dispatchEvent(new Event("change")); }, by); await nextFrames(p);
   const hint = () => p.evaluate(() => { const r = document.querySelector("#legend .lrow"), m = document.querySelector("#legend .lmore"), rb = r.getBoundingClientRect(), mb = m.getBoundingClientRect(), shown = m.checkVisibility();
     const chips = [...r.querySelectorAll(".chip")], vis = rb.right - 8, hidden = chips.filter(c => c.querySelector(".cn").getBoundingClientRect().right > vis);
     // 札が、並びの中で見えている部分（rb の内側）のチップの時間に重なっていないか
     const over = !shown ? [] : chips.filter(c => { const n = c.querySelector(".n").getBoundingClientRect(), l = Math.max(n.left, rb.left), rr = Math.min(n.right, rb.right); return rr > l && mb.left < rr && mb.right > l; }).map(c => c.dataset.k);
     return {over: r.scrollWidth > r.clientWidth + 2, more: r.scrollLeft + r.clientWidth < r.scrollWidth - 2, shown, text: m.textContent, cut: hidden.length, first: hidden.map(c => c.dataset.k)[0], left: r.scrollLeft, covers: over,
       inside: !shown || mb.right <= innerWidth, page: document.documentElement.scrollWidth <= innerWidth + 1}; });
-  await p.evaluate(() => { document.querySelector("#legend .lrow").scrollLeft = 0; }); await pause();
+  await p.evaluate(() => { document.querySelector("#legend .lrow").scrollLeft = 0; }); await nextFrames(p);
   const h0 = await hint();
   check(`${tag}凡例のチップがはみ出すときだけ、並びの右に名前の見えていないチップの数（+N ›）を出し、見えているチップの時間に重ならない`, h0.shown === h0.more && (!h0.shown || (h0.text === `+${Math.max(1, h0.cut)} ›` && h0.inside && h0.page && !h0.covers.length)), JSON.stringify(h0));
   if (!env.isMobile) return;
@@ -74,35 +85,35 @@ async function legendHint(p, env, check, by) {
     // 押すと、次の隠れたチップ（名前の見えていなかった最初のもの）を並びの左端にそろえて送る。チップの途中で止めない
     await p.locator("#legend .lmore").click();
     // スクロールが動き出して、止まるまで待つ（決まった時間では、遅い CI でまだ動いていることがある。動かないままなら 300 フレームで諦める）
-    await p.evaluate(() => new Promise(ok => { const r = document.querySelector("#legend .lrow"); const x0 = r.scrollLeft; let last = x0, same = 0, n = 0;
-      const tick = () => { const x = r.scrollLeft; same = x === last ? same + 1 : 0; last = x; if ((x !== x0 && same >= 10) || ++n > 300) ok(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }));
+    await p.waitForFunction(() => { const r = document.querySelector("#legend .lrow"), x = r.scrollLeft, s = window.__smokeScroll ||= {x0: x, last: x, same: 0, n: 0}; // 本当のフレームで数える（nextFrames）
+      s.same = x === s.last ? s.same + 1 : 0; s.last = x; if ((x !== s.x0 && s.same >= 10) || ++s.n > 300){ window.__smokeScroll = null; return true; } return false; }, null, {timeout: 10000});
     const al = await p.evaluate(k => { const r = document.querySelector("#legend .lrow"), c = [...r.querySelectorAll(".chip")].find(x => x.dataset.k === k), rb = r.getBoundingClientRect(), cb = c.getBoundingClientRect();
       return {left: r.scrollLeft, end: r.scrollLeft + r.clientWidth >= r.scrollWidth - 2, dx: Math.round(cb.left - rb.left)}; }, h0.first);
     check(`${tag}数を押すと、次の隠れたチップが並びの左端にそろう（並びの終わりに着いたときは、そのチップが見える）`, al.left > 0 && (Math.abs(al.dx) <= 1 || (al.end && al.dx >= 0)), JSON.stringify(al));
     const h1a = await hint();
     check(`${tag}送ったあとも、数は名前の見えていないチップの数で、札は時間に重ならない`, !h1a.shown || (h1a.text === `+${Math.max(1, h1a.cut)} ›` && !h1a.covers.length), JSON.stringify(h1a));
-    await p.evaluate(() => { const r = document.querySelector("#legend .lrow"); r.scrollLeft = r.scrollWidth; }); await pause();
+    await p.evaluate(() => { const r = document.querySelector("#legend .lrow"); r.scrollLeft = r.scrollWidth; }); await nextFrames(p);
     const h1 = await hint();
     check(`${tag}右端までスクロールすると、数が消える`, !h1.shown && !h1.more, JSON.stringify(h1));
-    await p.evaluate(() => { document.querySelector("#legend .lrow").scrollLeft = 0; }); await pause();
+    await p.evaluate(() => { document.querySelector("#legend .lrow").scrollLeft = 0; }); await nextFrames(p);
     // キーボード：Tab で進むたびに、そのチップ（一部だけ見えていたものも）が並びの中に全部見え、ぼかしと数の札に隠れない。最後のチップでは並びの終わりまで
     const n = await p.locator("#legend .chip").count(), bad = [];
-    await p.locator("#legend .chip").first().focus(); await pause();
+    await p.locator("#legend .chip").first().focus(); await nextFrames(p);
     for (let i = 0; i < n; i++) {
-      if (i) { await p.keyboard.press("Tab"); await pause(); }
+      if (i) { await p.keyboard.press("Tab"); await nextFrames(p); }
       const k = await p.evaluate(() => { const c = document.activeElement, r = document.querySelector("#legend .lrow"), m = document.querySelector("#legend .lmore");
         const cb = c.getBoundingClientRect(), rb = r.getBoundingClientRect(), mb = m.checkVisibility() ? m.getBoundingClientRect() : null, last = c === [...r.querySelectorAll(".chip")].pop();
         return {k: c.dataset.k, last, inRow: cb.left >= rb.left - 1 && cb.right <= rb.right + 1 - (last ? 0 : 16), covered: !!mb && mb.left < cb.right && mb.right > cb.left, end: r.scrollLeft + r.clientWidth >= r.scrollWidth - 2}; });
       if (!k.k || !k.inRow || k.covered || (k.last && !k.end)) bad.push(k);
     }
     check(`${tag}Tab で進むと、どのチップも並びの中に全部見え、数の札に隠れない。最後のチップでは並びの終わりまで送る`, bad.length === 0, JSON.stringify(bad));
-    await p.evaluate(() => { document.activeElement.blur(); document.querySelector("#legend .lrow").scrollLeft = 0; }); await pause();
+    await p.evaluate(() => { document.activeElement.blur(); document.querySelector("#legend .lrow").scrollLeft = 0; }); await nextFrames(p);
   }
   // チップが 1 つだけで並びに収まるときは、数を出さない（320 では見出しとチップ 1 つでもはみ出すので、見出しも外す。描き直して元に戻す）
   await p.evaluate(() => { document.querySelectorAll("#legend .chip").forEach((c, i) => { if (i) c.remove(); }); document.querySelector("#legend .lab").remove(); lrowHint(); });
   const h2 = await hint();
   check(`${tag}チップが並びに収まるときは、数を出さない`, !h2.over && !h2.shown, JSON.stringify(h2));
-  await p.evaluate(() => { const s = document.querySelector("#cb2"); s.value = "project"; s.dispatchEvent(new Event("change")); }); await pause();
+  await p.evaluate(() => { const s = document.querySelector("#cb2"); s.value = "project"; s.dispatchEvent(new Event("change")); }); await nextFrames(p);
 }
 
 async function run(env) {
@@ -116,13 +127,31 @@ async function run(env) {
   const { ctx, p, errors } = await openContext(env, "en-US", csp);
   const pause = () => p.waitForTimeout(300);
   const drawerOpen = async () => await p.locator("#drawer").getAttribute("aria-hidden") === "false";
+  // 決まった時間だけ待つ代わりに、そうなったことを待つ（ほとんどの操作は同期で描き直すので、すぐに済む）。何も起きないことを見る確かめだけ pause を使う
+  const frames = () => nextFrames(p);
+  const settle = async fn => { await fn; await frames(); };
+  const moved = async key => { const b = await p.evaluate(() => document.querySelector("#rd").textContent); await p.keyboard.press(key); // 期間の見出しが変わるまで
+    await settle(p.waitForFunction(b => document.querySelector("#rd").textContent !== b, b)); };
+  const thisWeek = async () => { await p.keyboard.press("t"); await settle(p.waitForFunction(() => document.querySelector("#next").disabled)); }; // t で今週（今月）へ。もう今週なら何も変わらない
+  const latestWeek = async () => { await thisWeek(); if (await p.locator("#tolast").count()){ await p.click("#tolast"); await settle(p.waitForFunction(() => !document.querySelector("#tolast"))); } };
+  const drawerShown = () => settle(p.waitForFunction(() => { const d = document.querySelector("#drawer"); return d.getAttribute("aria-hidden") === "false" && !d.getAnimations().length; })); // 開く動きが済むまで
+  const drawerShut = () => settle(p.waitForFunction(() => document.querySelector("#drawer").getAttribute("aria-hidden") !== "false"));
+  const flowFull = on => settle(p.waitForFunction(on => { const d = document.querySelector("#drawer"); return d.classList.contains("flowfull") === on && !d.getAnimations().length; }, on));
+  const isOpen = sel => settle(p.waitForFunction(sel => document.querySelector(sel).open, sel));
+  const isClosed = sel => settle(p.waitForFunction(sel => !document.querySelector(sel).open, sel));
+  const popShown = on => settle(p.waitForFunction(on => !document.querySelector("#hpop").hidden === on, on));
+  const modeIs = v => settle(p.waitForFunction(v => document.querySelector(`#mode button[data-v=${v}]`).getAttribute("aria-pressed") === "true", v));
+  const pressed = sel => settle(p.waitForFunction(sel => (document.querySelector(sel) || {getAttribute: () => null}).getAttribute("aria-pressed") === "true", sel));
+  const expanded = (sel, v) => settle(p.waitForFunction(([sel, v]) => document.querySelector(sel).getAttribute("aria-expanded") === v, [sel, v]));
+  const stIs = (k, v) => settle(p.waitForFunction(([k, v]) => st[k] === v, [k, v])); // 画面の状態（st）がそうなるまで
+  const selIs = (id, same = true) => settle(p.waitForFunction(([id, same]) => (st.sel === id) === same, [id, same])); // 選んだセッションが id になる（same が false なら、id から変わる）まで
+  const searchShut = () => settle(p.waitForFunction(() => document.querySelector("#q").value === "" && document.querySelector("#sres").hidden).catch(() => {}));
+  const steady = sel => p.waitForFunction(sel => { const w = document.querySelector(sel).getBoundingClientRect().width, s = window.__smokeSteady ||= {w: NaN, n: 0}; // 幅が動き終わるまで（5 フレーム同じ。広がる動きは 0.3 秒）
+    s.n = w === s.w ? s.n + 1 : 0; s.w = w; if (s.n < 5) return false; window.__smokeSteady = null; return true; }, sel);
   // 1 つの流れが途中で止まっても、失敗として数えて次の流れへ進む（開き直して、記録のそろった先週から始める）
-  const open = async () => { await p.goto(url); await loaded(p); await p.keyboard.press("ArrowLeft"); await pause(); };
+  const open = async () => { await p.goto(url); await loaded(p); await moved("ArrowLeft"); };
   // 表示の切り替え（カレンダー / サマリー）。サマリーを触る確認は、サマリーに切り替えてから行い、終わったらカレンダーへ戻す
-  // 表示を切りかえ、切りかわったこと（body の data-view と押したボタン）を待つ。そのあと 1 フレーム描かせる
-  const view = async v => { await p.locator(`#view button[data-v="${v}"]`).click();
-    await p.waitForFunction(v => document.body.dataset.view === v && document.querySelector(`#view button[data-v="${v}"]`).getAttribute("aria-pressed") === "true", v);
-    await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); };
+  const view = v => switchView(p, v);
   async function step(name, fn) {
     const before = failed;
     try { await fn(); } catch (e) { check(name, false, e.message.split("\n")[0]); }
@@ -146,19 +175,19 @@ async function run(env) {
     check("上の帯は使ったものだけ（残したもの：コミット・変えた行・PR は出さない）", await p.locator('#kpis .kpi.out, #kpis [data-metric="commits"], #kpis [data-metric="lines"], #kpis [data-metric="aiCommits"], #kpis [data-metric="prs"]').count() === 0);
     if (env.viewport.width > 820 && env.viewport.width < 1440) check("上の数字の帯は 1 行（折り返さない）", await p.evaluate(() => new Set([...document.querySelectorAll("#kpis .kpi")].map(k => Math.round(k.getBoundingClientRect().top))).size === 1));
     check("上の帯には前の期間との増減（%）を出さず、枠の色もそろう（増減は押したときの内訳に）", await p.evaluate(() => !document.querySelector("#kpis .kpi .dl") && !document.querySelector("#kpis .kpi.key")));
-    { const b = p.locator('#kpis [data-metric="cost"], #kpis [data-metric="active"]').first(); await b.click(); await pause();
+    { const b = p.locator('#kpis [data-metric="cost"], #kpis [data-metric="active"]').first(); await b.click(); await isOpen("#md");
       check("帯の数を押すと、内訳の大きな数に前の期間との増減がある", /[+−±]\d*%/.test(await p.locator("#md").innerText()) || !(await p.evaluate(() => kpiDelta("cost") || kpiDelta("active"))));
-      await p.keyboard.press("Escape"); await pause(); }
+      await p.keyboard.press("Escape"); await isClosed("#md"); }
     if (env === envs[0]) check("履歴が前の期間の途中から始まるときは比べない", await p.evaluate(() => { const ok = vsPrev(period().P, "週").partial === false;
       historyStartCache = {d: DATA, n: DATA.length, t: Infinity}; const V = vsPrev(period().P, "週"), r = V.partial === true && V.of("cost", 5) === null && V.diff(3, V.of("cost", 5)) === "";
       historyStartCache = null; return ok && r; }));
     if (env.viewport.width <= 820){ // スマホの検索欄は虫めがねだけ。押すと広がり、画面からはみ出さない
       const box = () => p.evaluate(() => { const b = document.querySelector("#q").getBoundingClientRect(); return {l: b.left, r: b.right, w: b.width}; });
       const b0 = await box();
-      await p.locator("#q").focus(); await pause(); const b1 = await box();
+      await p.locator("#q").focus(); await steady("#q"); const b1 = await box();
       check("スマホの検索欄は、閉じているあいだは虫めがねだけ", b0.w <= 40, JSON.stringify(b0));
       check("押すと広がり、画面に収まる", b1.w > 150 && b1.l >= 0 && b1.r <= env.viewport.width, JSON.stringify(b1));
-      await p.locator("#q").blur(); await pause();
+      await p.locator("#q").blur(); await steady("#q");
     }
     if (env === envs[0]) check("記録の始まった週（途中から）は、「?」と見直す候補の推移の左端に (partial) と出し、読み上げでもわけを言う（ツールチップだけにしない）", await p.evaluate(() => {
       const f = document.createRange().createContextualFragment(spark("cost", true)), e = f.querySelector(".ends span"), sr = f.querySelector(".sr");
@@ -170,9 +199,9 @@ async function run(env) {
     check("カレンダーとデータソースのあいだが空いている", await p.evaluate(() => document.querySelector("#review .metap").getBoundingClientRect().top - document.querySelector("#tl").getBoundingClientRect().bottom >= 16));
     check("期間の行に「期間」「表示」の見出しを並べない", await p.evaluate(() => [...document.querySelectorAll(".control-label")].every(e => e.getBoundingClientRect().width <= 1)));
     { const lim = p.locator("#tl .lim").first(); // 上限の印を押すと、そのセッションの流れのその出来事まで移って強調する
-      if (await lim.count()){ await lim.scrollIntoViewIfNeeded(); await lim.click(); await pause();
+      if (await lim.count()){ await lim.scrollIntoViewIfNeeded(); await lim.click(); await drawerShown();
         check("上限の印を押すと、流れの上限の出来事が強調される", await p.evaluate(() => !!document.querySelector("#panel .tl li.ev.warn.flash")));
-        await p.keyboard.press("Escape"); await pause(); }
+        await p.keyboard.press("Escape"); await drawerShut(); }
       else console.log("  skip この週に上限の印がない"); }
     check("0〜7 時を選んでいなければ、その週に 0〜7 時のセッションがあるときだけ広げる", await p.evaluate(async () => { const was = st.early; st.early = null; render(); await new Promise(r => setTimeout(r, 100));
       const ok = document.querySelector("#calfold").getAttribute("aria-expanded") === String(weekHasEarly()); st.early = was; render(); return ok; }));
@@ -180,17 +209,17 @@ async function run(env) {
       const pos = () => p.evaluate(() => { const sp = [...document.querySelectorAll("#tl .hours span:not(.now)")], at = l => { const x = sp.find(e => e.textContent === l); return x ? parseFloat(x.style.top) : NaN; }; return {hh: parseFloat(getComputedStyle(document.querySelector("#tl .calscroll")).getPropertyValue("--hh")), h1: at("01:00"), h7: at("07:00"), h8: at("08:00"), exp: document.querySelector("#calfold").getAttribute("aria-expanded")}; });
       const a = await pos(), r = await p.evaluate(() => { const r = document.querySelector("#tl .run"), c = r && getComputedStyle(r).getPropertyValue("--c").trim(); return !!c && !/^\d/.test(c); });
       check("週のカレンダーは 0〜7 時を正しい位置で畳む（07:00 は 7/4 時間ぶん下、01:00 は出さない）", a.exp === "false" && Math.abs(a.h7 - 1.75 * a.hh) < 1 && Math.abs(a.h8 - 2.75 * a.hh) < 1 && Number.isNaN(a.h1) && r, JSON.stringify(a));
-      await p.click("#calfold"); await pause(); const b = await pos();
+      await p.click("#calfold"); await expanded("#calfold", "true"); const b = await pos();
       check("「0–7」で広げると 0 時から 1 時間ずつ", b.exp === "true" && Math.abs(b.h1 - b.hh) < 1 && Math.abs(b.h7 - 7 * b.hh) < 1, JSON.stringify(b));
-      await p.click("#calfold"); await pause();
+      await p.click("#calfold"); await expanded("#calfold", "false");
       check("もう一度押すと畳む", (await pos()).exp === "false");
     }
     check("カレンダーの表示に、サマリーの部品が出ない", await p.evaluate(() => st.view !== "cal" || [...document.querySelectorAll("#review .insight")].every(e => !e.offsetParent)));
     check("スクロールはページだけ：カレンダーの中ではスクロールしない", await p.evaluate(() => { const c = document.querySelector("#tl .calscroll"); return !c || c.scrollHeight <= c.clientHeight + 1; }));
     { // どの幅でも、曜日の見出しがページの見出しの下に貼り付く（狭い画面は横のスクロールにも合わせる）
-      await p.evaluate(() => window.scrollTo(0, document.querySelector("#tl").getBoundingClientRect().top + scrollY + 400)); await pause();
+      await p.evaluate(() => window.scrollTo(0, document.querySelector("#tl").getBoundingClientRect().top + scrollY + 400)); await frames();
       check("スクロールしても曜日の見出しが見えている", await p.evaluate(() => { const h = document.querySelector("#tl .heads").getBoundingClientRect(), top = document.querySelector("header").getBoundingClientRect().bottom; return Math.abs(h.top - top) <= 2; }));
-      await p.evaluate(() => window.scrollTo(0, 0)); await pause();
+      await p.evaluate(() => window.scrollTo(0, 0)); await frames();
     }
     const at = () => p.evaluate(() => ["#rd", "#view"].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y + scrollY)]; }));
     const pos0 = await at();
@@ -220,7 +249,7 @@ async function run(env) {
     check("切り替えても、期間の見出しと切り替えのボタンは動かない（上の帯の高さでずれない）", JSON.stringify(pos0) === JSON.stringify(pos1), `${JSON.stringify(pos0)} → ${JSON.stringify(pos1)}`);
     check("サマリーでは上の帯を見せず、押せない", !await p.evaluate(() => { const k = document.querySelector("#kpis"); const r = k.getBoundingClientRect(); return getComputedStyle(k).visibility === "visible" && getComputedStyle(k).display !== "none" && r.height > 0; }));
     check("サマリーでは、色分けと稼働時間の行（カレンダーの凡例）を出さない", await p.locator("#legend").isHidden() && await p.locator("#fnote").isHidden());
-    await p.keyboard.press("v"); await pause();
+    await p.keyboard.press("v"); await p.waitForFunction(() => document.body.dataset.view === "cal"); await frames();
     check("V でカレンダーに戻る", await p.locator("#tl").isVisible());
     check("カレンダーに戻ると、色分けと稼働時間の行がまた出る", await p.locator("#legend").isVisible());
   });
@@ -235,33 +264,33 @@ async function run(env) {
   });
 
   if (env === envs[0]) await step("テーマ", async () => {
-    await p.emulateMedia({ colorScheme: "light" }); await pause();
+    await p.emulateMedia({ colorScheme: "light" });
     check("OS がライトでも、画面はいつもダーク", await p.evaluate(() => getComputedStyle(document.documentElement).colorScheme === "dark" && getComputedStyle(document.body).backgroundColor === "rgb(20, 18, 24)"));
-    await p.emulateMedia({ colorScheme: "dark" }); await pause();
+    await p.emulateMedia({ colorScheme: "dark" });
   });
 
   await step("週の移動", async () => {
     await p.evaluate(() => document.activeElement && document.activeElement.blur()); // 表示の切り替え（←→ を自分で使う）から離れる
     const label = () => p.locator("#rd").innerText();
-    await p.keyboard.press("t"); await pause(); // 今週に記録がないとき（日本時間の月曜の朝など）は、開いた週が今週ではないので、先に今週へ移っておく
+    await thisWeek(); // 今週に記録がないとき（日本時間の月曜の朝など）は、開いた週が今週ではないので、先に今週へ移っておく
     const before = await label();
-    await p.keyboard.press("ArrowLeft"); await pause();
+    await moved("ArrowLeft");
     check("← で前の週へ移る", await label() !== before, `${before} のまま`);
     check("期間の日付は「Sep 28 – Oct 4」の形", /^[A-Z][a-z]{2} \d{1,2} – [A-Z][a-z]{2} \d{1,2}$/.test(await label()), await label());
-    await p.keyboard.press("t"); await pause();
+    await thisWeek();
     check("t で今週へ戻る", await label() === before, await label());
     check("今週では「次の週」を押せない", await p.locator("#next").isDisabled());
     await p.keyboard.press("ArrowRight"); await pause();
     check("今週から → を押しても先の週へ行かない", await label() === before, await label());
     const prevX = () => p.evaluate(() => Math.round(document.querySelector("#prev").getBoundingClientRect().x));
     const x0 = await prevX();
-    await p.keyboard.press("ArrowLeft"); await pause(); // 以降は、記録のそろった先週で試す
+    await moved("ArrowLeft"); // 以降は、記録のそろった先週で試す
     check("前の週へ移っても ‹ の位置が変わらない", await prevX() === x0, `${x0} → ${await prevX()}`);
     check("前の週では「次の週」を押せる", await p.locator("#next").isEnabled());
     check("先週なら、期間の見出しにそう書いてある", /last week$/i.test(await p.locator("#ry").innerText()), await p.locator("#ry").innerText());
     check("凡例の数は作業時間", /\d+(h|m)/.test(await p.locator("#legend .chip .n").first().innerText()), await p.locator("#legend .chip .n").first().innerText());
     for (const by of ["project", "source"]) await legendHint(p, env, check, by);
-    await p.evaluate(() => scrollTo(0, 0)); await pause(); // ページを下にスクロールしたあとは、貼り付いた見出しの下をブロックが通るのが正しい。開いた位置（ページの先頭）で確かめる
+    await p.evaluate(() => scrollTo(0, 0)); await frames(); // ページを下にスクロールしたあとは、貼り付いた見出しの下をブロックが通るのが正しい。開いた位置（ページの先頭）で確かめる
     const cut = await p.evaluate(() => { const hd = document.querySelector("#tl .heads").getBoundingClientRect().bottom;
       return [...document.querySelectorAll("#tl .run")].filter(r => { const b = r.getBoundingClientRect(); return b.top < hd - 1 && b.bottom > hd + 1; }).length; });
     check("開いた位置で、日付の見出しに半分隠れたブロックがない", cut === 0, `${cut} 件`);
@@ -270,25 +299,25 @@ async function run(env) {
       check("右にまだ日があると、右端がぼける", await p.evaluate(() => document.querySelector("#tl").classList.contains("morer")));
       check("右端のぼかしは、ヘッダー（検索のボタン）にかからない", await p.evaluate(() => { const h = document.querySelector("header"), f = getComputedStyle(document.querySelector("#tl"), "::after");
         return +getComputedStyle(h).zIndex > +f.zIndex; })); // 開いた位置まで下へ送られていると、カレンダーはヘッダーの下を通る
-      await p.evaluate(() => { const sc = document.querySelector("#tl .calscroll"); sc.scrollLeft = sc.scrollWidth; }); await pause();
+      await p.evaluate(() => { const sc = document.querySelector("#tl .calscroll"); sc.scrollLeft = sc.scrollWidth; }); await frames();
       check("右端までスクロールすると、ぼかしが消える", await p.evaluate(() => !document.querySelector("#tl").classList.contains("morer")));
-      await p.evaluate(() => { document.querySelector("#tl .calscroll").scrollLeft = 0; }); await pause();
+      await p.evaluate(() => { document.querySelector("#tl .calscroll").scrollLeft = 0; }); await frames();
     }
   });
 
   await step("前の週のサマリーは「今週」と言わない", async () => {
-    await p.keyboard.press("ArrowLeft"); await pause();
+    await moved("ArrowLeft");
     await view("sum"); const subs = await p.evaluate(() => document.querySelector("#review .insight").innerText); await view("cal");
     check("前の週を見ているとき、サマリーに「this week」がない", !/this week/i.test(subs) && /Week shown/.test(subs), subs.slice(0, 200));
     if (env === envs[0]) check("クレジットは 10 未満なら小数 1 桁（1.33 を 1 と丸めすぎない）", await p.evaluate(() => crN(1.333) === "1.3" && crN(20) === "20" && crN(0.5) === "0.50"));
-    await p.keyboard.press("t"); await pause();
+    await latestWeek(); // 今週に記録がないとき（日本時間の月曜の朝など）は、記録のある最新の週へ（次の「セッションの詳細」はブロックを開く）
   });
 
   await step("セッションの詳細", async () => {
     const run = await clickableRun(p);
     check("カレンダーにセッションがある", await run.count() > 0);
     await run.scrollIntoViewIfNeeded();
-    await run.click(); await pause();
+    await run.click(); await drawerShown();
     check("押すと詳細が開く", await drawerOpen());
     const box = await p.locator("#drawer").boundingBox();
     check("詳細が画面に収まる", box && box.x >= -1 && box.x + box.width <= env.viewport.width + 1, JSON.stringify(box));
@@ -341,37 +370,37 @@ async function run(env) {
       check("見出しの帯に前後のセッションへのボタンがあり、名前がある", nb.shown && /session/i.test(nb.prev.label) && /session/i.test(nb.next.label), JSON.stringify(nb));
       const mv = nb.next.dis ? {key: "ArrowLeft", back: "ArrowRight", btn: "#snext"} : {key: "ArrowRight", back: "ArrowLeft", btn: "#sprev"};
       await p.evaluate(() => { $("#panel").scrollTop = $("#panel").scrollHeight; document.activeElement.blur(); }); // 下まで読んだところから移る
-      await p.keyboard.press(mv.key); await pause();
+      await p.keyboard.press(mv.key); await selIs(id0, false);
       const id1 = await p.evaluate(() => st.sel);
       const ft = await p.evaluate(() => { const P = $("#panel"), f = $("#panel .sflow").getBoundingClientRect(), r = P.getBoundingClientRect(); return {d: Math.round(f.top - r.top), h: P.clientHeight}; });
       check("移った先では、プロンプトの流れが頭から見えている", ft.d >= 0 && ft.d <= ft.h / 3, JSON.stringify(ft));
       check("← → で隣のセッションに移り、詳細は開いたまま", id1 && id1 !== id0 && await drawerOpen(), `${id0} → ${id1}`);
-      await p.keyboard.press(mv.back); await pause();
+      await p.keyboard.press(mv.back); await selIs(id0);
       check("反対のキーで元のセッションに戻る", await p.evaluate(() => st.sel) === id0);
       const btn = mv.key === "ArrowRight" ? "#snext" : "#sprev";
-      await p.locator(btn).click(); await pause();
+      await p.locator(btn).click(); await selIs(id1);
       check("帯のボタンを押しても隣のセッションに移る", await p.evaluate(() => st.sel) === id1);
-      await p.keyboard.press(mv.back); await pause();
+      await p.keyboard.press(mv.back); await selIs(id0);
       await p.evaluate(() => { $("#panel").scrollTop = 0; document.activeElement.blur(); });
-      await p.keyboard.press("ArrowDown"); await p.keyboard.press("PageDown"); await pause();
+      await p.keyboard.press("ArrowDown"); await p.keyboard.press("PageDown"); await frames();
       const y = await p.evaluate(() => [$("#panel").scrollTop, $("#panel").scrollHeight - $("#panel").clientHeight]);
       check("↓ と PageDown で詳細がスクロールする", y[1] <= 0 || y[0] > 0, JSON.stringify(y));
-      await p.keyboard.press("f"); await pause();
+      await p.keyboard.press("f"); await flowFull(true);
       const full = await p.evaluate(() => { const b = $("#drawer").getBoundingClientRect(), f = $("#panel .sflow"), btn = $("#panel .ffull");
         return {on: $("#drawer").classList.contains("flowfull"), w: b.width, vw: innerWidth, flow: !!f && f.offsetParent !== null, pressed: btn && btn.getAttribute("aria-pressed")}; });
       check("F で流れが全画面になる", full.on && full.w >= full.vw - 1 && full.flow && full.pressed === "true", JSON.stringify(full));
-      await p.keyboard.press("Escape"); await pause();
+      await p.keyboard.press("Escape"); await flowFull(false);
       check("Esc はまず全画面だけを解き、詳細は開いたまま", !await p.evaluate(() => $("#drawer").classList.contains("flowfull")) && await drawerOpen());
-      await p.locator("#panel .ffull").click(); await pause();
+      await p.locator("#panel .ffull").click(); await flowFull(true);
       check("流れの見出しのボタンでも全画面になる", await p.evaluate(() => $("#drawer").classList.contains("flowfull")));
-      await p.locator("#panel .ffull").click(); await pause();
+      await p.locator("#panel .ffull").click(); await flowFull(false);
       check("もう一度押すと元に戻る", !await p.evaluate(() => $("#drawer").classList.contains("flowfull")));
     }
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await drawerShut();
     check("Esc で詳細が閉じる", !await drawerOpen());
-    await run.focus(); await p.keyboard.press("ArrowLeft"); await pause();
+    await run.focus(); await moved("ArrowLeft");
     check("ブロックにいたまま週を移っても、フォーカスがカレンダーに残る", await p.evaluate(() => !!document.activeElement.closest("#tl")), await p.evaluate(() => document.activeElement.tagName));
-    await p.keyboard.press("ArrowRight"); await pause();
+    await moved("ArrowRight");
   });
 
   await step("詳細を閉じると読んでいた場所へ戻る", async () => {
@@ -380,9 +409,9 @@ async function run(env) {
     check("サマリーにセッションを開くボタン（いちばん変えたファイルの編集の回数）がある", await card.count() > 0);
     await card.scrollIntoViewIfNeeded();
     const id = await card.getAttribute("data-sid");
-    await card.click(); await pause();
+    await card.click(); await drawerShown();
     const y = await p.evaluate("scrollY"); // 開いた時点の位置（クリックの前に Playwright がスクロールし直すことがあるので、開いてから測る。開いている間はページが動かない）
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await drawerShut();
     const after = await p.evaluate("scrollY");
     check("閉じてもサマリーの位置のまま", Math.abs(after - y) <= 2, `${y} → ${after}`);
     check("閉じると押したボタンにフォーカスが戻る", await p.evaluate(id => { const a = document.activeElement; return a.dataset.sid === id && !!a.closest("#review"); }, id));
@@ -466,8 +495,9 @@ async function run(env) {
           return Math.round(h.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom); }; return {uin: slack("uin"), unit: slack("unit"), cost: slack("cost"), out: slack("out")}; })
           .then(hg => check(`${when}：横に並んだパネルの頭は、どちらも中身の高さ（片方の頭の注のために、もう片方の頭の下が空かない）`, (hg.uin == null || hg.unit == null || Math.abs(hg.uin - hg.unit) <= 4) && (hg.cost == null || hg.out == null || Math.abs(hg.cost - hg.out) <= 4), JSON.stringify(hg)));
         await heads("すべて"); }
-      { // 途中の期間：期間の終わりの推定は、今までの値と同じ行に並ぶ（狭い画面では折り返してよいが、パネルの外に出ない）
-        await p.evaluate(() => document.activeElement && document.activeElement.blur()); const lab0 = await p.locator("#rd").innerText(); await p.keyboard.press("t"); await pause();
+      partial: { // 途中の期間：期間の終わりの推定は、今までの値と同じ行に並ぶ（狭い画面では折り返してよいが、パネルの外に出ない）
+        await p.evaluate(() => document.activeElement && document.activeElement.blur()); const lab0 = await p.locator("#rd").innerText(); await thisWeek();
+        if (!await p.evaluate(() => !!WEEKS[key(st.week)])){ console.log("  skip 今週に記録がない（日本時間の月曜の朝など）ので、途中の期間は確かめない"); while (await p.locator("#rd").innerText() !== lab0) await moved("ArrowLeft"); break partial; }
         const r = await p.evaluate(() => [...document.querySelectorAll("#review .insh .ikrow > .itile")].filter(x => x.checkVisibility() && x.querySelector(".ivbig")).map(x => { const v = x.querySelector(".ivnow > .itv, .ivnow > b").getBoundingClientRect(), e = x.querySelector(".ivbig b").getBoundingClientRect(), t = x.getBoundingClientRect();
           return {ch: x.dataset.ch, same: e.top < v.bottom && e.bottom > v.top && Math.abs(e.bottom - v.bottom) < 8, inside: e.right <= t.right + 1 && v.right <= t.right + 1, below: e.top >= v.bottom - 2}; }));
         check("途中の期間の推定は、今までの値と同じ行に並ぶ（1100px より狭い画面では次の行に折り返してよい）。どれもパネルの中", r.length >= 2 && r.every(x => x.inside && (env.viewport.width >= 1100 ? x.same : x.same || x.below)), JSON.stringify(r));
@@ -478,7 +508,7 @@ async function run(env) {
           return !!cur && !!ext && Math.abs(+ext.getAttribute("y") + +ext.getAttribute("height") - +cur.getAttribute("y")) < 0.2 && lg.includes("rect.sbar.ext") && lg.some(x => /^rect\.sbar\.(sg\.)?cur/.test(x)); }));
         { const r = await lgCheck("途中の期間"); const u = r.filter(x => x.p === "ik-uin" || x.p === "ik-unit");
           check("途中の期間でも、単価のパネルの凡例に推定・予測は出ない（単価のグラフには描かない）", u.length === 2 && u.every(x => !x.items.some(i => /estimate|Projection|予測/.test(i))), JSON.stringify(u)); }
-        for (let i = 0; i < 30 && await p.locator("#rd").innerText() !== lab0; i++){ await p.keyboard.press("ArrowLeft"); await pause(); } check("今週から元の週に戻る", await p.locator("#rd").innerText() === lab0);
+        for (let i = 0; i < 30 && await p.locator("#rd").innerText() !== lab0; i++){ await moved("ArrowLeft"); } check("今週から元の週に戻る", await p.locator("#rd").innerText() === lab0);
       }
       { // パネルの切り替え：押すと別の選択肢のタイル（とグラフ）になり、開き直しても覚えている
         const sws = await p.evaluate(() => [...document.querySelectorAll("#review .insh .iksw")].map(g => ({sw: g.dataset.sw, vs: [...g.querySelectorAll("[data-v]")].map(b => b.dataset.v), on: [...g.querySelectorAll('[data-v]:not([hidden])')].map(b => b.dataset.v), cur: g.querySelector('[aria-pressed="true"]').dataset.v})));
@@ -490,7 +520,7 @@ async function run(env) {
         for (const {sw} of sws){
           const {on, cur} = await p.evaluate(sw => { const g = document.querySelector(`#review .insh .iksw[data-sw="${sw}"]`); return {on: [...g.querySelectorAll('[data-v]:not([hidden])')].map(b => b.dataset.v), cur: g.querySelector('[aria-pressed="true"]').dataset.v}; }, sw); // 量を変えると、選べる割る数が変わる
           const before = await shown(sw), to = on.find(v => v !== cur), b = p.locator(`#review .iksw[data-sw="${sw}"] [data-v="${to}"]`);
-          await b.click(); await pause(); const after = await shown(sw);
+          await b.click(); await pressed(`#review .iksw[data-sw="${sw}"] [data-v="${to}"]`); const after = await shown(sw);
           check(`切り替え ${sw}: ${to} を押すと、そのタイルだけが見え、グラフが変わり、ボタンが選ばれてフォーカスが残る`, after.n === 1 && after.ch.split(":")[/D$/.test(sw) ? 1 : 0] === to && after.svg !== before.svg && after.label !== before.label
             && await b.getAttribute("aria-pressed") === "true" && await b.evaluate(e => document.activeElement === e && e.closest('[role="group"]') !== null), `${JSON.stringify(before).slice(0, 80)} → ${JSON.stringify(after).slice(0, 80)}`);
           picked[sw] = {to, ch: after.ch};
@@ -498,10 +528,10 @@ async function run(env) {
         // 選択は覚えておき（localStorage）、描き直してもそのまま。file:// を開き直すと、Chromium が localStorage を空で始めることがあるので、開き直しではなくサマリーを描き直して見る
         const kept = await p.evaluate(() => ({costKind: store.get("costKind"), outKind: store.get("outKind"), unitKind: store.get("unitKind"), unitDen: store.get("unitDen"), ucKind: store.get("ucKind"), ucDen: store.get("ucDen")}));
         check("切り替えの選択は localStorage に覚えている（投入単価は、前の単価のカードの鍵を引き継ぐ）", kept.costKind === picked.cost.to && kept.outKind === picked.out.to && kept.unitKind === picked.unitN.to && kept.unitDen === picked.unitD.to && kept.ucKind === picked.uinN.to && kept.ucDen === picked.uinD.to, JSON.stringify(kept));
-        await view("cal"); await view("sum"); await p.evaluate(() => summary()); await pause();
+        await view("cal"); await view("sum"); await p.evaluate(() => summary()); await frames();
         for (const sw of Object.keys(picked)){ const x = await shown(sw), pr = await p.locator(`#review .iksw[data-sw="${sw}"] [aria-pressed="true"]`).getAttribute("data-v");
           check(`切り替え ${sw} の選択は、描き直しても覚えている`, pr === picked[sw].to && x.ch.split(":")[/D$/.test(sw) ? 1 : 0] === picked[sw].to, `${pr} ${x.ch}`); }
-        for (const {sw, cur} of sws){ await p.locator(`#review .iksw[data-sw="${sw}"] [data-v="${cur}"]`).click(); await pause(); } // 元に戻す（ほかの確かめは最初の選択肢で）
+        for (const {sw, cur} of sws){ await p.locator(`#review .iksw[data-sw="${sw}"] [data-v="${cur}"]`).click(); await pressed(`#review .iksw[data-sw="${sw}"] [data-v="${cur}"]`); } // 元に戻す（ほかの確かめは最初の選択肢で）
       }
       check("式はふだん隠し、指標名の横の「ƒx」で、その数字の式だけを開く（もう一度押すと閉じる）", await p.evaluate(async () => {
         const vis = el => [...el.querySelectorAll(".ifx.fxo")].some(e => e.offsetParent !== null), I = document.querySelector("#review .insight");
@@ -540,31 +570,31 @@ async function run(env) {
     }
     const v = p.locator('#review .itile [data-metric="cost"]');
     check("サマリーの推定費用（上の 1 枚目）を押せる", await v.count() === 1);
-    await v.scrollIntoViewIfNeeded(); await v.click(); await pause();
+    await v.scrollIntoViewIfNeeded(); await v.click(); await isOpen("#md");
     check("押すと内訳のダイアログが開く", await p.evaluate(() => document.querySelector("#md").open && document.querySelector("#mdh").textContent === "Estimated cost"));
     const wk = await p.evaluate(() => document.querySelector("#rd").textContent);
     await p.keyboard.press("ArrowLeft"); await pause();
     check("内訳を開いているあいだは ← で期間が動かない", await p.evaluate(wk => document.querySelector("#rd").textContent === wk && document.querySelector("#md").open, wk));
     check("指標の定義は大きな数字のすぐ下にあり、言えないことは最後にある", await p.evaluate(() => { const d = document.querySelector("#md"), def = d.querySelector(".mbig + .mdef"); return !!def && def.textContent.length > 0; }));
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await isClosed("#md");
     check("閉じると押した数字にフォーカスが戻る", await p.evaluate(() => document.activeElement.dataset.metric === "cost" && !!document.activeElement.closest("#review")));
     const hb = p.locator("#review .stat.mstat:has([data-metric=focus]) .hb");
-    await hb.scrollIntoViewIfNeeded(); await hb.click(); await pause();
+    await hb.scrollIntoViewIfNeeded(); await hb.click(); await popShown(true);
     check("枠の中の ? は説明を開き、内訳は開かない", await p.evaluate(() => !document.querySelector("#hpop").hidden && !document.querySelector("#md").open));
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await popShown(false);
     await view("cal");
   });
 
   if (env === envs[0]) await step("月末の推定の幅は 3σ だけ", async () => { // 内訳の表の中身は幅によらない
-    await p.keyboard.press("m"); await pause();
+    await p.keyboard.press("m"); await modeIs("month");
     const has = await p.locator('#kpis [data-metric="projection"], #kpis [data-metric="projectionCr"]').count();
     if (has){
-      await p.locator('#kpis [data-metric="projection"], #kpis [data-metric="projectionCr"]').first().click(); await pause();
+      await p.locator('#kpis [data-metric="projection"], #kpis [data-metric="projectionCr"]').first().click(); await isOpen("#md");
       const r = await p.evaluate(() => ({rows: [...document.querySelectorAll("#md .mband tbody tr th")].map(e => e.textContent), lines: [...document.querySelectorAll("#md .mbl")].map(e => e.className)}));
       check("幅の表と点線は 3σ だけ", r.rows.every(x => !/^[12]σ/.test(x)) && r.lines.every(c => /\bk3\b/.test(c)), JSON.stringify(r));
-      await p.keyboard.press("Escape"); await pause();
+      await p.keyboard.press("Escape"); await isClosed("#md");
     }
-    await p.keyboard.press("w"); await pause();
+    await p.keyboard.press("w"); await modeIs("week");
   });
 
   await step("サマリーのどの数字も内訳が開く", async () => {
@@ -573,23 +603,23 @@ async function run(env) {
     for (const id of ["lines", "focus", "wait", "cache", "costPerAsk"]) check(`サマリーの ${id} を押せる`, ids.includes(id));
     for (const id of ["files", "pushes", "parallel", "ai"]) check(`サマリーに ${id} は出さない（数を絞る）`, !ids.includes(id));
     for (const id of ids) {
-      await p.evaluate(id => document.querySelector(`#review [data-metric="${id}"]`).click(), id); await pause();
+      await p.evaluate(id => document.querySelector(`#review [data-metric="${id}"]`).click(), id); await isOpen("#md");
       check(`${id} の内訳が開き、中身がある`, await p.evaluate(() => { const d = document.querySelector("#md"); return d.open && d.querySelectorAll("h3").length > 0; }));
       check(`${id} の内訳の定義は 1 つだけ`, await p.evaluate(() => document.querySelectorAll("#mdd").length <= 1));
-      await p.keyboard.press("Escape"); await pause();
+      await p.keyboard.press("Escape"); await isClosed("#md");
     }
-    await p.evaluate(() => document.querySelector('#review [data-metric="commits"]').click()); await pause();
+    await p.evaluate(() => document.querySelector('#review [data-metric="commits"]').click()); await isOpen("#md");
     const row = p.locator("#md [data-git]").first();
     check("Git commits の内訳にコミットの一覧がある", await row.count() === 1);
-    await row.click(); await pause();
+    await row.click(); await drawerShown();
     check("一覧のコミットを押すと、ダイアログを閉じてコミットの詳細が開く", await p.evaluate(() => !document.querySelector("#md").open && st.sel && st.sel.startsWith("git:")) && await drawerOpen());
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await drawerShut();
     await view("cal");
   });
 
   await step("セッションの振り返りのプロンプト", async () => {
     const run = await clickableRun(p);
-    await run.scrollIntoViewIfNeeded(); await run.click(); await pause();
+    await run.scrollIntoViewIfNeeded(); await run.click(); await drawerShown();
     check("振り返りは、プロンプトをコピーするボタンだけ（AI を動かすボタンはない）", await p.locator("#panel #srun.ai-copy").count() === 1 && (env !== envs[0] || await p.locator("#panel .ai-action").count() === 0));
     { const tx = await p.locator("#panel .drun").innerText(); check("振り返りのボタンの下は、エージェントに貼るプロンプトをコピーすると書くだけ（何も送らないとはあえて書かない）", /(Copies a review prompt|振り返りのプロンプトをコピー)/.test(tx) && !/(sends nothing|何も送りません)/.test(tx), tx); }
     check("AI が動いた時間は、あなたの吹き出しの中に入れない", await p.evaluate(() => !document.querySelector("#panel .tl li.pr:not(.ev) .pmeta")));
@@ -612,24 +642,24 @@ async function run(env) {
     const rv = await p.evaluate(() => { const s = DATA.find(x => x.id === st.sel) || DATA[0]; return sessionPrompt(s, 1, null); });
     check("振り返りは専門的な助言と証拠を備える", /professional AI prompt advisor/.test(rv) && /^- Title: /m.test(rv) && /^### Professional prompt assessment$/m.test(rv) && /^### Prioritized advice$/m.test(rv) && /^### Reusable prompt playbook$/m.test(rv) && /^\| \| This session \|$/m.test(rv) && /^\| Prompts \| \d+ \|$/m.test(rv), rv.slice(0, 200));
     check("振り返りの事実は、コードブロックの中にある（履歴ファイルを読めるなら、セッション ID とファイルと、履歴にない出来事だけ。プロンプトは書き写さない）", /# History data\n`{3,}text\n# Facts/.test(rv) && (/- Session ID: .+\n- History file: /.test(rv) ? /## Events kiroku adds/.test(rv) && !/## Prompt flow/.test(rv) : /## Prompt flow/.test(rv)), rv.slice(-400)); }
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await drawerShut();
   });
 
   if (env === envs[0]) await step("詳細と矢印キー・ブラウザの戻る", async () => { // キーと履歴の扱いは幅によらない
     const label = () => p.locator("#rd").innerText(), before = await label();
     const run = await clickableRun(p);
-    await run.scrollIntoViewIfNeeded(); await run.click(); await pause();
+    await run.scrollIntoViewIfNeeded(); await run.click(); await drawerShown();
     check("詳細が開く", await drawerOpen());
     const id0 = await p.evaluate(() => st.sel), hasPrev = await p.evaluate(() => !$("#sprev").disabled);
-    await p.keyboard.press("ArrowLeft"); await pause();
+    await p.keyboard.press("ArrowLeft"); await (hasPrev ? selIs(id0, false) : pause()); // 前のセッションがなければ、何も起きないことを見る
     check("詳細を開いているあいだの ← は週ではなく前のセッションへ移る（週はそのセッションに合わせる）", await drawerOpen() && await p.evaluate(([id0, hasPrev]) => {
       const s = DATA.find(x => x.id === st.sel); return (hasPrev ? st.sel !== id0 : st.sel === id0) && +mondayOf(new Date(s.start * 1000)) === +st.week; }, [id0, hasPrev]), await label());
-    if (hasPrev){ await p.keyboard.press("ArrowRight"); await pause(); }
+    if (hasPrev){ await p.keyboard.press("ArrowRight"); await selIs(id0); }
     check("→ で元のセッションと週に戻る", await p.evaluate(() => st.sel) === id0 && await label() === before, await label());
-    await p.goBack(); await pause();
+    await p.goBack(); await drawerShut();
     check("ブラウザの戻るで詳細が閉じ、ページに残る", !await drawerOpen() && await p.evaluate(() => typeof DATA === "object"), p.url());
-    await (await clickableRun(p)).click(); await pause(); // 戻ると位置が変わり、さっきのブロックが隠れることがある
-    await p.keyboard.press("Escape"); await pause();
+    await (await clickableRun(p)).click(); await drawerShown(); // 戻ると位置が変わり、さっきのブロックが隠れることがある
+    await p.keyboard.press("Escape"); await drawerShut(); await p.waitForFunction(() => history.state === null).catch(() => {});
     check("Esc で閉じると、積んだ履歴も消える", !await drawerOpen() && await p.evaluate(() => history.state === null));
     await p.locator("#mode button").first().focus(); await p.keyboard.press("ArrowRight"); await pause();
     check("切り替えのボタンにいるときは → で週が変わらない", await label() === before, await label());
@@ -637,7 +667,7 @@ async function run(env) {
 
   await step("コストと残ったもの", async () => {
     await view("sum");
-    const oc = p.locator("#review .inscol:has(.hb[data-help=\"outSessions\"])"); await oc.scrollIntoViewIfNeeded(); await pause();
+    const oc = p.locator("#review .inscol:has(.hb[data-help=\"outSessions\"])"); await oc.scrollIntoViewIfNeeded(); await frames();
     // コミット・push・PR の数は上の「産出」のパネルに（下の成果のカードでは繰り返さない）。Git の行・やり直し、AI の編集の定着は成果のカードに
     for (const [name, id] of [["コミット", "gitCommits"], ["push", "pushes"], ["PR", "prs"]])
       check(`上の産出のパネルに${name}が出て、下の成果のカードでは繰り返さない`, await p.locator(`#review .insh .ik-out .hb[data-help="${id}"]`).count() === 1 && await oc.locator(`.hb[data-help="${id}"]`).count() === 0);
@@ -686,10 +716,10 @@ async function run(env) {
         return {n, bad, far: farT, mis}; });
       await p.evaluate(() => document.activeElement && document.activeElement.blur());
       let seen = 0, back = 0, farSeen = 0; const bads = [], mis = [];
-      for (; back < 8; back++){ const r = await odd(); seen += r.n; bads.push(...r.bad); farSeen += r.far.length; mis.push(...r.mis.map(m => `-${back}: ${m}`)); if (seen && back && farSeen) break; await p.keyboard.press("ArrowLeft"); await pause(); }
+      for (; back < 8; back++){ const r = await odd(); seen += r.n; bads.push(...r.bad); farSeen += r.far.length; mis.push(...r.mis.map(m => `-${back}: ${m}`)); if (seen && back && farSeen) break; await moved("ArrowLeft"); }
       check("大きく外れた量だけに中立の色と値の横の矢印（言葉は読み上げと title だけ）が付き、いつもの範囲の数字と単価には付かない", seen > 0 && bads.length === 0, JSON.stringify({seen, back, bads}));
       check("大きく外れた値のタイルも、ふつうのタイルと同じ余白と箱（地の色なし）で、指標の名前は横のパネルの名前とそろう", farSeen > 0 && mis.length === 0, JSON.stringify({farSeen, back, mis}));
-      for (let i = 0; i < back; i++){ await p.keyboard.press("ArrowRight"); await pause(); }
+      for (let i = 0; i < back; i++){ await moved("ArrowRight"); }
     }
     { // アウトプットは数の枠ではなく、Git と AI の編集の 2 つの列の 1 行ずつの一覧（名前・値・いつもの範囲の印・「ƒx」「?」）。長い説明は「ƒx」で開くまで隠す
       const o = await oc.evaluate(e => { const cols = [...e.querySelectorAll(".iosec")].map(c => [...c.querySelectorAll(".mrow")]), rows = cols.flat();
@@ -700,9 +730,9 @@ async function run(env) {
           mark: !!(gl && gl.querySelector(".mm .imk")), vs: !!(gl && /vs|比/.test(gl.querySelector(".mm").textContent)), side}; });
       check("アウトプットは Git と AI の編集の 2 列の 1 行ずつの一覧で、数の枠を使わない", o.n.length === 2 && o.n[0] >= 5 && o.n[1] >= 2 && o.stats === 0 && o.named && o.side, JSON.stringify(o));
       check("アウトプットの行は、式と説明を「ƒx」で開くまで隠し、Git の行にはいつもの範囲の印と前の週との比べがある", o.fxb && o.hidden && o.mark && o.vs, JSON.stringify(o));
-      const row = oc.locator('.mrow:has(.hb[data-help="rework"]), .mrow:has(.hb[data-help="kept"])').first(); await row.locator(".fxb").click(); await pause();
+      const row = oc.locator('.mrow:has(.hb[data-help="rework"]), .mrow:has(.hb[data-help="kept"])').first(); await row.locator(".fxb").click(); await frames();
       check("行の「ƒx」を押すと、その行の式と注が開く（やり直し・定着の注は消えずにここにある）", await row.evaluate(r => r.querySelector(".mx").checkVisibility() && /÷/.test(r.querySelector(".mx").textContent) && r.querySelectorAll(".fxn").length >= 1));
-      await row.locator(".fxb").click(); await pause();
+      await row.locator(".fxb").click(); await frames();
     }
     { // AI の編集：ファイルの数・行と、いちばん変えたファイル（期間に始まったセッションの編集から。押すと、いちばん変えたセッション）
       const ed = await p.evaluate(() => { const {ws, we} = period(), xs = DATA.filter(s => s.start >= ws && s.start < we && s.nFiles > 0);
@@ -711,9 +741,9 @@ async function run(env) {
         return {n: xs.length, files: document.querySelectorAll("#review .iwf").length, lines: c.querySelector('.hb[data-help="aiLines"]').closest(".mrow").innerText, want: commas(add + del), first: (document.querySelector("#review .iwf") || {}).textContent}; }); // いちばん変えたファイルは「その他のグラフ」の自分のカード
       check("AI の編集のカードに、変えたファイル・行といちばん変えたファイルが出る", ed.none ? ed.n === 0 : ed.files > 0 && ed.lines.includes(ed.want), JSON.stringify(ed));
       if (!ed.none){ check("いちばん変えたファイルの名前は、セッションではなくファイルへのリンク（serve では、コミットのリンクがなければ文字だけ）", await p.evaluate(() => [...document.querySelectorAll("#review .iwf")].every(e => !e.matches("button") && !e.hasAttribute("data-sid"))));
-        await p.locator("#review .iwses").first().click(); await pause();
+        await p.locator("#review .iwses").first().click(); await drawerShown();
         check("いちばん変えたファイルの編集の回数を押すと、そのファイルを変えたセッションが開く", await drawerOpen() && await p.evaluate(f => { const s = DATA.find(x => x.id === st.sel); return !!s && s.files.some(x => x.endsWith(f.replace("↗", "").trim().split(" ").pop())); }, ed.first)); // 名前の後ろのリンクの印（↗）は除く
-        await p.keyboard.press("Escape"); await pause(); }
+        await p.keyboard.press("Escape"); await drawerShut(); }
     }
     await view("cal");
   });
@@ -724,14 +754,14 @@ async function run(env) {
       const u = await p.evaluate(id => { const g = document.querySelector(`#review .insh .ik-${id}`); if (!g) return null; const pairs = g.dataset.pairs.split(" ");
         return {pairs, none: g.querySelectorAll(".iknone").length, items: [...g.querySelectorAll(".ikrow > [data-ch]")].map(x => x.dataset.ch), ns: [...g.querySelectorAll('.iksw[data-dim="n"] [data-v]')].map(b => b.dataset.v)}; }, id);
       check(`${id} の単価のパネルは、数字のある組だけ（空の選択肢がない）`, !!u && u.none === 0 && u.items.length === u.pairs.length, JSON.stringify(u));
-      if (u) for (const n of u.ns){ await p.locator(`#review .ik-${id} .iksw[data-dim="n"] [data-v="${n}"]`).click(); await pause();
+      if (u) for (const n of u.ns){ await p.locator(`#review .ik-${id} .iksw[data-dim="n"] [data-v="${n}"]`).click(); await pressed(`#review .ik-${id} .iksw[data-dim="n"] [data-v="${n}"]`);
         const r = await p.evaluate(id => { const g = document.querySelector(`#review .ik-${id}`), on = [...g.querySelectorAll('.iksw[data-dim="d"] [data-v]:not([hidden])')].map(b => b.dataset.v), off = [...g.querySelectorAll('.iksw[data-dim="d"] [data-v][hidden]')].map(b => b.dataset.v), v = [...g.querySelectorAll(".ikrow > [data-ch]")].filter(x => x.checkVisibility());
           return {n: g.dataset.n, on, off, ch: v.map(x => x.dataset.ch), pairs: g.dataset.pairs.split(" "), note: [...g.querySelectorAll(".ikrow > .itile:not([hidden]) .iplain")].map(x => x.textContent).join(" ")}; }, id);
         check(`${id} の単価を ${n} にすると、押せる割る数はその量で数字のあるものだけで、見える数字は 1 つ`, r.on.every(d => r.pairs.includes(`${n}:${d}`)) && r.ch.length === 1 && r.ch[0].startsWith(n + ":"), JSON.stringify(r));
         check(`${id} の単価を ${n} にしたとき、その量で数字のない割る数は出さない`, r.off.every(d => !r.pairs.includes(`${n}:${d}`)) && r.on.length > 0, JSON.stringify(r));
         if (id === "unit" && n === "credits") check("クレジットでもコミットで割れる（期間の合計 ÷ Git のコミット。名前でそう言う）", r.on.includes("commit") && r.pairs.includes("credits:commit"), JSON.stringify(r));
         if (r.ch[0] === `${n}:pr`) check(`${n} ÷ PR の注は「費用」と決めつけない`, !/^Cost can/.test(r.note), r.note); }
-      if (u) await p.locator(`#review .ik-${id} .iksw[data-dim="n"] [data-v="${u.ns[0]}"]`).click(); await pause();
+      if (u) await p.locator(`#review .ik-${id} .iksw[data-dim="n"] [data-v="${u.ns[0]}"]`).click(); await frames();
     }
     { const gn = await p.evaluate(() => { const x = document.querySelector('#review .ik-unit [data-ch="credits:commit"] .il'); return x ? x.textContent : null; });
       if (gn != null) check("クレジット ÷ コミットは、Git のコミットで割ると名前で言う", /per Git commit|Git コミットあたり/.test(gn), gn); }
@@ -746,10 +776,10 @@ async function run(env) {
     check("内訳のカードは、隣のカードの高さに伸ばさない（中身の高さのまま）", await p.evaluate(() => [...document.querySelectorAll("#review .insrow.two > .inscol")].every(c => { const last = [...c.children].filter(x => x.checkVisibility()).pop(); if (!last) return true;
       return c.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom <= parseFloat(getComputedStyle(c).paddingBottom) + 24; })));
     { // 月で見ると、点が少ないパネルのグラフでも、どの点にも月の名前がある
-      await p.keyboard.press("m"); await pause();
+      await p.keyboard.press("m"); await modeIs("month");
       const lab = await p.evaluate(() => [...document.querySelectorAll("#review .insh .ikrow > .itile:not([hidden]) .tspk svg")].map(s => { const xs = [...s.querySelectorAll("text.sxl")]; return {n: xs.length, shown: xs.filter(x => x.checkVisibility() && !x.classList.contains("nodat")).length, nodat: xs.filter(x => x.classList.contains("nodat")).length}; }));
       check("点が 6 つ以下のパネルのグラフは、どの点にも期間の名前を出す", lab.every(x => x.n > 6 || x.shown + x.nodat === x.n), JSON.stringify(lab));
-      await p.keyboard.press("w"); await pause();
+      await p.keyboard.press("w"); await modeIs("week");
     }
     await view("cal");
   });
@@ -757,16 +787,16 @@ async function run(env) {
   await step("説明（?）を Esc で閉じる", async () => {
     await view("sum");
     const hb = p.locator('#review .stat .hb[data-help="focus"]').first();
-    await hb.scrollIntoViewIfNeeded(); await hb.click(); await pause();
+    await hb.scrollIntoViewIfNeeded(); await hb.click(); await popShown(true);
     const card = await hb.evaluate(b => b.closest(".stat").getBoundingClientRect().height);
     check("? で説明が吹き出しで開く", await hb.getAttribute("aria-expanded") === "true" && await p.locator("#hpop").isVisible());
     check("説明を開いてもカードは広がらない", await hb.evaluate(b => b.closest(".stat").getBoundingClientRect().height) === card);
     const pop = await p.locator("#hpop").boundingBox();
     check("吹き出しが画面の横に収まる", pop && pop.x >= 0 && pop.x + pop.width <= env.viewport.width + 1, JSON.stringify(pop));
     check("印のない指標でも、説明に 8 週の推移が出る", await p.locator("#hpop .htrend svg").first().isVisible());
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await popShown(false);
     check("Esc で説明が閉じ、? にフォーカスが戻る", await hb.getAttribute("aria-expanded") === "false" && !(await p.locator("#hpop").isVisible()) && await hb.evaluate(b => b === document.activeElement));
-    await hb.click(); await pause(); await p.mouse.click(4, env.viewport.height - 4); await pause();
+    await hb.click(); await popShown(true); await p.mouse.click(4, env.viewport.height - 4); await popShown(false).catch(() => {});
     check("吹き出しの外を押すと閉じる", !(await p.locator("#hpop").isVisible()));
     await view("cal");
     { // 近い時刻に 5 つ以上かたまった印は、2 つと「+N」にたたみ、押すとその日の印を重ならないように並べ直す
@@ -798,24 +828,24 @@ async function run(env) {
     const go = p.locator("#review .fmark").first(); // 見直す候補は、サマリーの指標の横の印から開く
     if (await go.count()){
       const id = await go.getAttribute("data-goto");
-      await go.scrollIntoViewIfNeeded(); await pause(); const y0 = await p.evaluate("scrollY");
-      await go.click(); await pause();
+      await go.scrollIntoViewIfNeeded(); await frames(); const y0 = await p.evaluate("scrollY");
+      await go.click(); await isOpen("#wk");
       check("見直す候補の印を押すと、真ん中のダイアログで開く", await p.locator("#wk").evaluate(d => d.open) && (await p.locator("#wkh").innerText()).trim().length > 0, id);
       check("ダイアログには、見えたこと・基準・次にやってみることがある", await p.locator("#wk .fl .see").count() > 0 && await p.locator("#wk .fl .rule").count() > 0);
       const box = await p.locator("#wk").boundingBox();
       check("ダイアログが画面に収まる", box && box.x >= 0 && box.x + box.width <= env.viewport.width + 1, JSON.stringify(box));
       check("開いてもページは動かない", await p.evaluate("scrollY") === y0);
-      await p.keyboard.press("Escape"); await pause();
+      await p.keyboard.press("Escape"); await isClosed("#wk");
       check("Esc で閉じ、押したボタンにフォーカスが戻る", !(await p.locator("#wk").evaluate(d => d.open)) && await go.evaluate(e => e === document.activeElement));
-      await go.click(); await pause();
-      await p.mouse.click(4, env.viewport.height - 4); await pause();
+      await go.click(); await isOpen("#wk");
+      await p.mouse.click(4, env.viewport.height - 4); await isClosed("#wk").catch(() => {});
       check("枠の外を押すと閉じる", !(await p.locator("#wk").evaluate(d => d.open)));
       const mk = p.locator("#review .fmark").first(); // サマリーの印（指標の枠のある候補だけに付く）
-      if (await mk.count()){ await mk.scrollIntoViewIfNeeded(); await mk.click(); await pause();
+      if (await mk.count()){ await mk.scrollIntoViewIfNeeded(); await mk.click(); await isOpen("#wk");
         check("サマリーの印を押すと、同じダイアログが開く", await p.locator("#wk").evaluate(d => d.open) && await p.locator("#wk .fl .see").count() > 0);
-        await p.locator("#wkclose").click(); await pause();
+        await p.locator("#wkclose").click(); await isClosed("#wk");
         check("Close で閉じる", !(await p.locator("#wk").evaluate(d => d.open))); } else console.log("  skip サマリーに印の付いた指標がない");
-      await go.click(); await pause();
+      await go.click(); await isOpen("#wk");
       const fs = p.locator("#wk .fss .card").first();
       if (await fs.count()){
         // エージェントの頭文字は、題名が長くても縮まず 1 行。見えている印だけ（畳んだ一覧の中のものは測れない）
@@ -823,11 +853,11 @@ async function run(env) {
           return {t: e.textContent, lines: new Set([...r.getClientRects()].map(x => Math.round(x.top))).size, fits: e.clientWidth >= r.getBoundingClientRect().width}; }));
         const bad = marks.filter(m => m.lines !== 1 || !m.fits);
         check("ダイアログのカードのエージェントの頭文字は 1 行に収まる", !bad.length, JSON.stringify(bad[0] || {}));
-        await fs.click(); await pause();
+        await fs.click(); await drawerShown();
         check("ダイアログのセッションを押すと、ダイアログを閉じて詳細が開く", !(await p.locator("#wk").evaluate(d => d.open)) && await drawerOpen());
         check("詳細の頭に、このセッションが関係する見直す候補が出る", await p.locator("#panel .sflags .flink").count() > 0);
-        await p.keyboard.press("Escape"); await pause(); }
-      else { console.log("  skip ダイアログにセッションのカードがない"); await p.keyboard.press("Escape"); await pause(); }
+        await p.keyboard.press("Escape"); await drawerShut(); }
+      else { console.log("  skip ダイアログにセッションのカードがない"); await p.keyboard.press("Escape"); await isClosed("#wk"); }
     } else check("サマリーに見直す候補の印（.fmark）がある（デモのデータで、下の確かめのため）", false);
     await open();
     await view("cal");
@@ -839,7 +869,7 @@ async function run(env) {
     check("フッターにリポジトリへのリンクがある（参照元を渡さない）", await gh.count() === 1 && /noreferrer/.test(await gh.getAttribute("rel") || "") && await gh.getAttribute("target") === "_blank");
     const ds = p.locator("#review details.dsrc");
     check("Data sources は、いつもたたんである（気をつけることは見出しの ⚠）", await ds.count() === 1 && !(await ds.evaluate(d => d.open)));
-    await ds.locator(":scope > summary").click(); await pause();
+    await ds.locator(":scope > summary").click(); await p.waitForFunction(() => document.querySelector("#review details.dsrc").open); await frames();
     check("開くと、読んだ履歴が見える", await ds.locator(".mlist li").first().isVisible());
     const nf = ds.locator("details.dnf");
     if (await nf.count()) check("セッションのないエージェントは「Not found: N」の下にたたむ", /^Not found: \d+$/.test((await nf.locator("summary").innerText()).trim()) && !(await nf.evaluate(d => d.open)));
@@ -900,7 +930,7 @@ async function run(env) {
     check("/ で検索欄に移る", await p.evaluate(() => document.activeElement && document.activeElement.id === "q"));
     const kbdShown = () => p.evaluate(() => document.querySelector(".search kbd").checkVisibility());
     const kb0 = await kbdShown();
-    await p.locator("#q").fill(word); await pause();
+    await p.locator("#q").fill(word); await frames();
     if (env.viewport.width > 1000) check("検索欄に字があるときは「/」の印を出さない（空なら出す）", kb0 && !await kbdShown());
     { const say = await p.waitForFunction(() => document.querySelector("#srst").textContent, null, { timeout: 3000 }).then(h => h.jsonValue(), () => "");
       const n = await p.evaluate(() => [document.querySelectorAll("#sres .srow[data-s]").length, document.querySelector("#srst").getAttribute("role")]);
@@ -912,24 +942,24 @@ async function run(env) {
     check("検索結果は枠の中でスクロールする（どの一覧も長くなりすぎない）", await p.evaluate(() => [...document.querySelectorAll("#sres .panel")].every(e => e.getBoundingClientRect().height <= Math.min(innerHeight * .52, 520) + 1)));
     const more = p.locator("#srmS");
     if (await more.count()){ const before = await p.locator(".srow[data-s]").count();
-      await more.click(); await pause();
+      await more.click(); await p.waitForFunction(n => document.querySelectorAll(".srow[data-s]").length > n, before).catch(() => {}); await frames();
       check("「もっと見る」で結果が増え、足した最初の結果へ移る", await p.locator(".srow[data-s]").count() > before && await p.evaluate(n => document.activeElement === document.querySelectorAll("#sres .srow[data-s]")[n], before)); }
-    await p.locator("#q").focus(); await p.keyboard.press("Enter"); await pause();
+    await p.locator("#q").focus(); await p.keyboard.press("Enter"); await p.waitForFunction(() => !!document.activeElement.closest("#sres .srow")).catch(() => {});
     check("検索欄で Enter を押すと、最初の結果へ移る", await p.evaluate(() => !!document.activeElement.closest("#sres .srow")));
-    await p.locator(".srow[data-s]").first().click(); await pause();
+    await p.locator(".srow[data-s]").first().click(); await drawerShown();
     check("検索結果から詳細が開く", await drawerOpen());
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await drawerShut();
     check("閉じると検索結果に戻る", await p.evaluate(() => !!document.activeElement.closest("#sres .srow[data-s]")));
-    await p.locator("#sclear").click(); await pause();
+    await p.locator("#sclear").click(); await searchShut();
     check("検索をやめると元の表示に戻る", await p.locator("#q").inputValue() === "" && await p.locator("#review .stat").count() > 0 && await p.locator("#tl").isVisible() && await p.locator("#sres").isHidden());
     check("検索をやめると、読み上げる結果の数も消える", await p.evaluate(() => document.querySelector("#srst").textContent === ""));
     // 検索欄の Esc と、ブラウザーが欄を空にしたとき（type=search の ×。search の出来事）も、Backspace で消したときと同じく結果と読み上げを閉じる
     // （欄だけが空になり、結果と「Search results: 2 sessions…」が残っていた）
     const closed = () => p.evaluate(() => document.querySelector("#q").value === "" && document.querySelector("#sres").hidden && document.querySelector("#srst").textContent === "" && document.querySelector("#tl").checkVisibility());
     const searchFor = async () => { await p.locator("#q").fill(word); await p.waitForFunction(() => document.querySelector("#srst").textContent !== "", null, { timeout: 3000 }); };
-    await searchFor(); await p.locator("#q").focus(); await p.keyboard.press("Escape"); await pause();
+    await searchFor(); await p.locator("#q").focus(); await p.keyboard.press("Escape"); await searchShut();
     check("検索欄で Esc を押すと、欄が空になり、結果と読み上げる結果の数も閉じる", await closed());
-    await searchFor(); await p.evaluate(() => { const q = document.querySelector("#q"); q.value = ""; q.dispatchEvent(new Event("search")); }); await pause();
+    await searchFor(); await p.evaluate(() => { const q = document.querySelector("#q"); q.value = ""; q.dispatchEvent(new Event("search")); }); await searchShut();
     check("ブラウザーが検索欄を空にしたとき（search の出来事だけ）も、結果と読み上げる結果の数を閉じる", await closed());
   });
 
@@ -940,13 +970,13 @@ async function run(env) {
     const h = await p.evaluate(() => { const {ws, we} = period(), s = DATA.find(s => (s.limits || []).filter(t => t >= ws && t < we).length && DATA.some(o => o !== s && (o.limits || []).some(t => t >= ws && t < we))) || DATA.find(s => (s.limits || []).some(t => t >= ws && t < we));
       if (!s) return null; const at = s.limits.find(t => t >= ws && t < we); s.limitCredit = [at]; render(); return {id: s.id, at, all: DATA.reduce((n, o) => n + (o.limits || []).filter(t => t >= ws && t < we).length, 0)}; });
     if (!h){ console.log("  skip この期間に上限がない"); return; }
-    await pause();
+    await frames();
     const m = await p.evaluate(h => { const b = [...document.querySelectorAll("#tl .lim")].find(x => x.dataset.id === h.id && +x.dataset.t === h.at); return b ? [b.title, b.getAttribute("aria-label")] : null; }, h);
     check("クレジットが尽きた上限の印は「Credit balance ran out (add credits)」と言い、「Hit the usage limit」と言わない", !!m && m.every(x => x.includes("Credit balance ran out (add credits)") && !/Hit the usage limit/.test(x)), JSON.stringify(m));
-    await p.evaluate(id => select(id), h.id); await pause();
+    await p.evaluate(id => select(id), h.id); await frames();
     const v = await p.evaluate(() => { const k = [...document.querySelectorAll("#panel .k")].find(x => x.textContent === "Usage limit hits"); return k ? k.parentElement.lastElementChild.textContent : ""; });
     check("セッションの数字は「11:12 · Credit balance ran out (add credits)」の形（括弧を重ねない）", /\d\d:\d\d · Credit balance ran out \(add credits\)/.test(v) && !/\(\(|\)\)/.test(v), v);
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await drawerShut();
     await view("sum");
     const sm = await p.evaluate(() => { const b = document.querySelector('#review [data-metric="limits"]'), f = (lastFlags || []).find(x => x.k === "limits");
       return {stat: b ? b.closest(".stat").textContent : "", see: f ? f.L.see : "", why: f ? f.L.why : ""}; });
@@ -959,9 +989,9 @@ async function run(env) {
   });
 
   await step("表示の切り替え", async () => {
-    await p.keyboard.press("m"); await pause();
+    await p.keyboard.press("m"); await modeIs("month");
     check("m で月表示になる", await p.locator("#mode button[data-v=month]").getAttribute("aria-pressed") === "true");
-    await p.keyboard.press("w"); await pause();
+    await p.keyboard.press("w"); await modeIs("week");
     // 以前の版が保存した表示（journey・project）が残っていても、カレンダーで開く（幅によらないので、最初の幅で 1 つだけ）
     if (env === envs[0]) for (const v of ["journey"]) {
       await p.evaluate(v => localStorage.setItem("kiroku:view", JSON.stringify(v)), v);
@@ -969,12 +999,12 @@ async function run(env) {
       check(`保存された表示が ${v} でも、カレンダーで開く`, await p.locator("#tl .calscroll, #tl .empty").count() === 1 && await p.locator("#tl").getAttribute("aria-label") === "Calendar");
     }
     await p.evaluate(() => localStorage.removeItem("kiroku:view"));
-    await p.keyboard.press("?"); await pause();
+    await p.keyboard.press("?"); await isOpen("#keys");
     check("? でショートカットの一覧が開く", await p.locator("#keys").evaluate(d => d.open));
-    await p.locator("#keys form button").click(); await pause();
+    await p.locator("#keys form button").click(); await isClosed("#keys");
     check("一覧の Close（form method=dialog）で閉じる", !(await p.locator("#keys").evaluate(d => d.open)));
-    await p.keyboard.press("?"); await pause();
-    await p.mouse.click(4, env.viewport.height - 4); await pause();
+    await p.keyboard.press("?"); await isOpen("#keys");
+    await p.mouse.click(4, env.viewport.height - 4); await isClosed("#keys").catch(() => {});
     check("一覧は枠の外を押しても閉じる", !(await p.locator("#keys").evaluate(d => d.open)));
   });
 
@@ -984,19 +1014,19 @@ async function run(env) {
     await view("sum");
     const wk = await p.locator("#review [data-wk]").evaluateAll(xs => xs.map(x => x.dataset.wk));
     check("どこに使ったかは、記録のある量（費用・クレジット・トークン・時間）を切り替えられる", wk.length >= 2, JSON.stringify(wk));
-    for (const k of wk){ await p.locator(`#review [data-wk="${k}"]`).click(); await pause();
+    for (const k of wk){ await p.locator(`#review [data-wk="${k}"]`).click(); await stIs("insWk", k);
       check(`どこに使ったかを ${k} にすると、その量の横棒になる`, await p.evaluate(k => st.insWk === k && document.querySelector(`#review [data-wk="${k}"]`).getAttribute("aria-pressed") === "true" && document.querySelectorAll("#review .iwrows .iwr").length > 0, k)); }
     // 前の期間からの増減（ウォーターフォール）：前の合計 → プロジェクトごとの増減 → 今の合計。最後の棒の値は、前の合計に増減を足したもの
     const wf = await p.locator("#review [data-wfk]").evaluateAll(xs => xs.map(x => x.dataset.wfk));
     check("前の期間からの増減は、記録のある量を切り替えられる", wf.length >= 2, JSON.stringify(wf));
-    for (const k of wf){ await p.locator(`#review [data-wfk="${k}"]`).click(); await pause();
+    for (const k of wf){ await p.locator(`#review [data-wfk="${k}"]`).click(); await stIs("insWf", k);
       check(`前の期間からの増減を ${k} にすると、合計 2 本とプロジェクトの棒になり、1 文がある`, await p.evaluate(k => { const f = document.querySelector("#review .iwtf"), c = f && f.closest(".inscol");
         return st.insWf === k && document.querySelector(`#review [data-wfk="${k}"]`).getAttribute("aria-pressed") === "true" && f.querySelectorAll("rect.wft").length === 2 && f.querySelectorAll("rect.wfu, rect.wfd").length >= 1 && !!c.querySelector(".isay"); }, k)); }
     // ドーナツ・サンキー
     check("どこに使ったかに、割合のドーナツがある（項目の数だけ弧）", await p.evaluate(() => { const d = document.querySelector("#review .iwdn svg.idn"); return !!d && d.querySelectorAll("path").length === document.querySelectorAll("#review .iwdn .iwr").length; }));
     for (const [attr, key, sel, name] of [["skk", "insSk", ".isk", "投入から産出の流れ"]]){
       const ks2 = await p.locator(`#review [data-${attr}]`).evaluateAll(xs => xs.map(x => x.dataset[Object.keys(x.dataset)[0]]));
-      for (const k of ks2){ await p.locator(`#review [data-${attr}="${k}"]`).click(); await pause();
+      for (const k of ks2){ await p.locator(`#review [data-${attr}="${k}"]`).click(); await stIs(key, k);
         check(`${name}を ${k} にすると、その量の図と 1 文になる`, await p.evaluate(([key, k, sel]) => st[key] === k && !!document.querySelector(`#review ${sel} svg`) && !!document.querySelector(`#review ${sel}`).closest(".inscol").querySelector(".isay"), [key, k, sel])); } }
     check("投入から産出の流れ（サンキー）は、4 枚のパネルのすぐ下（内訳の上）の段の左に 1 枚（段は幅いっぱい。右に費用と産出の推移がなければ、サンキーが幅いっぱい）で、内訳の段には繰り返さない", await p.evaluate(() => { const h = document.querySelector("#review .insh"), f = document.querySelector("#review .isflow"), k = document.querySelector("#review .isk") && document.querySelector("#review .isk").closest(".iskw"); if (!f || !k) return false;
       const hr = h.getBoundingClientRect(), fr = f.getBoundingClientRect(), kr = k.getBoundingClientRect(), between = [...document.querySelectorAll("#review .insg, #review .insrow")].every(x => x.getBoundingClientRect().top >= fr.bottom - 1);
@@ -1022,11 +1052,11 @@ async function run(env) {
         const li = [...c.querySelectorAll(".sklist .skcol:last-child li")].map(l => [l.querySelector(".skn2").textContent, parseInt(l.querySelector("b").textContent)]);
         return {txt: say.textContent, up: li.filter(([n]) => /^(Reached GitHub|Local changes only|GitHub に反映|手元の変更だけ)$/.test(n)).reduce((a, x) => a + x[1], 0),
           on: document.querySelector("#review [data-skm]").getAttribute("aria-pressed") === "true"}; });
-      const a = await st0(); await p.locator('#review [data-skm]').click(); await pause(); const b = await st0();
+      const a = await st0(); await p.locator('#review [data-skm]').click(); await p.waitForFunction(on => document.querySelector("#review [data-skm]").getAttribute("aria-pressed") !== String(on), a.on); await frames(); const b = await st0();
       const [on, off] = a.on ? [a, b] : [b, a];
       check("「手動の push も含める」は既定でオンで、押すと切り替わる。オンのときは 1 文がそう言い、変更を残した割合はオフより減らない",
         a.on && !b.on && /by hand|手動/.test(on.txt) && !/by hand|手動/.test(off.txt) && on.up >= off.up - 2, JSON.stringify({a, b}));
-      await p.locator('#review [data-skm]').click(); await pause();
+      await p.locator('#review [data-skm]').click(); await p.waitForFunction(on => document.querySelector("#review [data-skm]").getAttribute("aria-pressed") === String(on), a.on).catch(() => {}); await frames();
       check("もう一度押すと元に戻る", (await st0()).on === a.on);
     }
     { // サンキーの名前は、どれもカードの地の色の札の上（色の帯に直接乗らない）
@@ -1039,7 +1069,7 @@ async function run(env) {
     { // サンキーの字（帯の根元の量と割合・節の名前・列の見出し）は、図が縮んでも画面で 11px 以上（1440 px でも 8px ほどに縮んでいた）。
       // 帯の根元の字は、全部が入らなければ短い形（量と全体の割合・量と %・% だけ）にし、それでも入らない細い帯でだけ出さない
       // （11px にしたら全部の形が入らず、1440 と 1000 でどの帯の字も消えていた）。節の名前は列の中で重ならず、決まった横の場所に収まる
-      if (await p.locator('#review [data-skk="cost"]').count()){ await p.locator('#review [data-skk="cost"]').click(); await pause(); }
+      if (await p.locator('#review [data-skk="cost"]').count()){ await p.locator('#review [data-skk="cost"]').click(); await stIs("insSk", "cost"); }
       const fz = await p.evaluate(() => { const svg = document.querySelector("#review .isk svg"); if (!svg || !svg.checkVisibility()) return null;
         const k = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width, px = x => +(parseFloat(getComputedStyle(x).fontSize) * k).toFixed(1), all = [...svg.querySelectorAll("text.skf")];
         const ts = all.filter(x => x.getAttribute("visibility") !== "hidden"), nl = [...svg.querySelectorAll("text.skt, text.skh")];
@@ -1067,29 +1097,29 @@ async function run(env) {
     }
     check("サンキーは、エージェント・プロジェクト・GitHub に反映したか の 3 列", await p.evaluate(() => document.querySelectorAll("#review .isk .skh").length === 3 && document.querySelectorAll("#review .isk .skl").length >= 2));
     await view("cal");
-    await p.keyboard.press("m"); await pause();
+    await p.keyboard.press("m"); await modeIs("month");
     const opts = await p.locator("#calk option").evaluateAll(xs => xs.map(x => x.value));
     if (opts.length > 1){ const heat = () => p.evaluate(() => [...document.querySelectorAll(".mgrid .cell[style*='--heat']")].map(c => c.style.getPropertyValue("--heat")).join(","));
-      const h0 = await heat(); await p.selectOption("#calk", opts[opts.length - 1]); await pause();
+      const h0 = await heat(); await p.selectOption("#calk", opts[opts.length - 1]); await stIs("shade", opts[opts.length - 1]).catch(() => {});
       check("月の濃淡の量を凡例の「数字」で選べ、塗り方が変わり、選んだものが残る", await heat() !== h0 && await p.evaluate(v => st.shade === v && document.querySelector("#calk").value === v, opts[opts.length - 1]), JSON.stringify(opts));
-      await p.keyboard.press("w"); await pause();
+      await p.keyboard.press("w"); await modeIs("week");
       const lab = await p.evaluate(() => [...document.querySelectorAll("#tl .head:not(.empty) .cline")].slice(0, 1).map(l => [...l.querySelectorAll(".cu, .ct")].map(e => e.getAttribute("aria-label")).join(" | ")).join(""));
       check("週カレンダーの日の数字も、選んだ量で書く（稼働時間とコスト系の両方を並べる）", await p.evaluate(v => document.querySelector("#calk") && document.querySelector("#calk").value === v, opts[opts.length - 1]) && lab.includes(await p.evaluate(v => SHADE()[v].s, opts[opts.length - 1])) && lab.includes(await p.evaluate(() => t("Active time"))), lab);
-      await p.selectOption("#calk", opts[0]); await pause(); await p.keyboard.press("m"); await pause(); }
+      await p.selectOption("#calk", opts[0]); await stIs("shade", opts[0]); await p.keyboard.press("m"); await modeIs("month"); }
     else console.log("  skip 月の濃淡に選べる量が 1 つしかない");
-    await p.keyboard.press("w"); await pause();
+    await p.keyboard.press("w"); await modeIs("week");
   });
 
   await step("今週の表示でも、クレジットの今月末の推定がわかる", async () => {
-    await p.goto(url); await loaded(p); await p.keyboard.press("t"); await pause(); // 今週へ（今週に記録がなくても、今月の記録から推定する）
+    await p.goto(url); await loaded(p); await thisWeek(); // 今週へ（今週に記録がなくても、今月の記録から推定する）
     const mp = await p.evaluate(() => { const m = monthProj(); return m && m.credits != null ? {v: crN(m.credits), so: crN(m.soCredits)} : null; });
     if (!mp){ console.log("  skip 今月のクレジットの記録がない（月の最初の 7 日間か、今週を見ていない）"); return; }
     const band = p.locator('#kpis [data-metric="monthCr"]');
     check("上の帯に、今月末の推定クレジットがある", await band.count() === 1 && (await band.innerText()).includes(mp.v), mp.v);
-    await band.click(); await pause();
+    await band.click(); await isOpen("#md");
     const dlg = await p.evaluate(() => ({open: $("#md").open, txt: $("#md").innerText}));
     check("押すと、今月の日ごとの内訳（月末の推定）が開き、週の表示はそのまま", dlg.open && dlg.txt.includes(mp.v) && dlg.txt.includes(mp.so) && await p.evaluate(() => st.mode === "week"), dlg.txt.slice(0, 120));
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await isClosed("#md");
     await view("sum");
     // 途中の週の時間外の割合は、過去の週の同じ曜日・時刻までと比べる（土日を含む週まるごととは比べない）
     check("途中の週の時間外の割合は、過去の週の同じところまでと比べる", await p.evaluate(() => { if (soFar() == null) return true;
@@ -1101,9 +1131,9 @@ async function run(env) {
     check("途中の週の推移の読み上げは「so far」と推定を言う", await p.evaluate(() => { const x = document.querySelector('#review .itile[data-ch="cost"] .tspk .sr'); return !x || /so far, estimated .+ by the end/.test(x.textContent); }));
     const cb = p.locator('#review .iksw[data-sw="cost"] [data-v="credits"]');
     if (await cb.count()){ // 今週にクレジットの記録がなければ、投入のパネルにクレジットの選択肢は出ない（数字のない選択肢は出さない）
-      await cb.click(); await pause(); // コストのパネルでクレジットを選ぶ
+      await cb.click(); await pressed('#review .iksw[data-sw="cost"] [data-v="credits"]'); // コストのパネルでクレジットを選ぶ
       const tile = await p.evaluate(() => { const b = document.querySelector('#review .itile [data-metric="credits"]'); return b ? b.closest(".itile").innerText : ""; });
-      await p.locator('#review .iksw[data-sw="cost"] [data-v]').first().click(); await pause();
+      await p.locator('#review .iksw[data-sw="cost"] [data-v]').first().click(); await frames();
       check("サマリーのクレジットのカードにも、今月末の推定がある（式を出しているときは式で）", /Month-end estimate \(this month\)|Month-end credits = /.test(tile) && tile.includes(mp.v), tile);
     } else check("今週にクレジットの記録がなければ、投入のパネルにクレジットの選択肢を出さない", await p.evaluate(() => !((WEEKS[key(st.week)] || {}).usage || {}).credits));
     await view("cal");
@@ -1117,14 +1147,14 @@ async function run(env) {
     const fills = () => p.evaluate(() => [...document.querySelectorAll("#tl .run[data-sid]")].map(e => getComputedStyle(e).backgroundColor));
     const sur = await p.evaluate(() => { const d = document.createElement("div"); d.style.background = "var(--surface)"; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; });
     const setBy = v => p.evaluate(v => { const s = document.querySelector("#cb2"); s.value = v; s.dispatchEvent(new Event("change")); }, v);
-    await setBy("source"); await pause();
+    await setBy("source"); await frames();
     const fa = await fills();
     const tinted = f => { const [r, g, b] = rgb(f), [R, G, B] = rgb(sur); return Math.abs(r - R) + Math.abs(g - G) + Math.abs(b - B) >= 18; };
     check("週のブロックの塗りは、色分けの色を地に混ぜたもの（地の色のままではない）", fa.length > 0 && fa.every(tinted), fa.filter(f => !tinted(f)).slice(0, 3).join(" / "));
-    await setBy("project"); await pause();
+    await setBy("project"); await frames();
     const fp = await fills();
     check("Color by を変えると、ブロックの塗りも変わる", fp.length === fa.length && fp.some((f, i) => f !== fa[i]), `${fa.slice(0, 3)} → ${fp.slice(0, 3)}`);
-    await setBy("source"); await pause();
+    await setBy("source"); await frames();
     const reddish = c => { const [r, g, b] = rgb(c); return r - Math.max(g, b) > 12; };
     const we = await p.evaluate(() => [...document.querySelectorAll("#tl .head.we, #tl .day.we")].map(e => [e.className, getComputedStyle(e).backgroundColor, getComputedStyle(e.querySelector("b") || e).color]));
     check("土日は中立の同じ地（赤い地や字はない。土曜と日曜で同じ）", we.length >= 4 && we.every(([, bg, c]) => !reddish(bg) && !reddish(c)) && new Set(we.filter(([k]) => /head/.test(k)).map(([, bg, c]) => bg + c)).size === 1, JSON.stringify(we.slice(0, 4)));
@@ -1138,13 +1168,13 @@ async function run(env) {
       return {bad, txt, lines}; });
     const wide = [1440, 1000, 390].includes(env.viewport.width);
     for (const m of ["week", "month"]) for (const k of ["cost", "credits", "tokens", "active"]) {
-      await p.evaluate(([m, k]) => { st.shade = k; setMode(m); render(); }, [m, k]); await p.waitForTimeout(100);
+      await p.evaluate(([m, k]) => { st.shade = k; setMode(m); render(); }, [m, k]); await frames();
       const a = await audit(), noUnit = a.txt.filter(s => !unitOK(s));
       check(`${m} · ${k}: 日の見出し・月のマス・上の帯の数には、どれも単位がある`, a.txt.length > 0 && noUnit.length === 0, noUnit.slice(0, 4).join(" / "));
       if (wide) check(`${m} · ${k}: 日の見出し・月のマス・上の帯の数は、枠からはみ出さない`, a.bad.length === 0, a.bad.slice(0, 4).join(" / "));
       if (m === "week") check(`${m} · ${k}: 日の見出しの行は「·」で始まったり終わったりしない`, a.lines.every(l => !/^·|·$/.test(l)), a.lines.filter(l => /^·|·$/.test(l)).slice(0, 3).join(" / "));
     }
-    await p.evaluate(() => { st.shade = "cost"; setMode("month"); render(); }); await pause();
+    await p.evaluate(() => { st.shade = "cost"; setMode("month"); render(); }); await frames();
     check("月の濃さは凡例と同じ段（0・¼・½・¾・1）だけ", await p.evaluate(() => [...document.querySelectorAll(".mgrid .cell[style*='--heat']")].every(c => ["0", "0.25", "0.5", "0.75", "1"].includes(c.style.getPropertyValue("--heat").trim()))));
     const heat = await p.evaluate(() => [...document.querySelectorAll(".mgrid .cell:not(.wkc):not(.out)")].filter(c => +c.style.getPropertyValue("--heat") > .5).map(c => getComputedStyle(c).backgroundColor));
     const agents = await p.evaluate(() => AGENTS.map(a => { const d = document.createElement("div"); d.style.background = `var(--a${a.slot})`; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }));
@@ -1153,19 +1183,19 @@ async function run(env) {
     const td = await p.evaluate(() => { const c = document.querySelector(".mgrid .cell.today"); if (!c) return null; const s = getComputedStyle(c), d = getComputedStyle(c.querySelector(".dn"));
       return {shadow: s.boxShadow, outline: s.outlineStyle, chip: d.backgroundColor}; });
     check("月の今日のマスは枠で囲まず、日付も塗らない", !td || (td.shadow === "none" && td.outline === "none" && /rgba\(0, 0, 0, 0\)|transparent/.test(td.chip)), JSON.stringify(td));
-    await p.evaluate(() => { setMode("week"); render(); }); await pause();
+    await p.evaluate(() => { setMode("week"); render(); }); await frames();
   });
 
   await step("記録のない週・月も空のカレンダー", async () => {
     const w0 = await p.evaluate(() => key(st.week));
     for (const mode of ["week", "month"]){
-      await p.evaluate(m => { setMode(m); const far = addDays(mondayOf(new Date(Math.min(...DATA.map(s => s.start)) * 1000)), -7 * 20); if (m === "week") st.week = far; else st.month = monthOf(far); render(); }, mode); await pause();
+      await p.evaluate(m => { setMode(m); const far = addDays(mondayOf(new Date(Math.min(...DATA.map(s => s.start)) * 1000)), -7 * 20); if (m === "week") st.week = far; else st.month = monthOf(far); render(); }, mode); await frames();
       const r = await p.evaluate(() => ({note: (document.querySelector("#tl .empty") || {}).textContent || "", grid: document.querySelectorAll("#tl .day, #tl .mgrid .cell").length, go: !!document.querySelector("#tolast"), runs: document.querySelectorAll("#tl .run").length}));
       check(`記録のない${mode === "week" ? "週" : "月"}も、枠（曜日・時刻・マス）を描き、上に「ない」の 1 行と記録のある最後の期間へのボタン`, r.grid >= 7 && r.runs === 0 && /No records/.test(r.note) && r.go, JSON.stringify(r));
-      await p.click("#tolast"); await pause();
+      await p.click("#tolast"); await frames();
       check(`ボタンで記録のある${mode === "week" ? "週" : "月"}へ行き、案内は消える`, await p.evaluate(m => !document.querySelector("#tl .empty") && (m === "month" || document.querySelectorAll("#tl .run").length > 0), mode));
     }
-    await p.evaluate(w => { setMode("week"); const [y, m, d] = w.split("-").map(Number); st.week = new Date(y, m - 1, d); render(); }, w0); await pause();
+    await p.evaluate(w => { setMode("week"); const [y, m, d] = w.split("-").map(Number); st.week = new Date(y, m - 1, d); render(); }, w0); await frames();
   });
 
   await step("名前の最後の語と「ƒx」「?」", async () => {
@@ -1183,7 +1213,7 @@ async function run(env) {
     await view("cal");
   });
   if (env === envs[0]) await step("前の週並みに収める 1 日の目安", async () => {
-    await p.evaluate(() => go(null)); await pause();
+    await p.evaluate(() => go(null)); await frames();
     const b = p.locator('#kpis [data-metric="pace"]');
     if (!(await b.count())) { console.log("  skip 今週に 1 日の目安がない"); return; }
     await b.click(); await p.waitForFunction(() => document.querySelector("#md").open);
@@ -1194,7 +1224,7 @@ async function run(env) {
     check("延ばしたトレンド線があれば、凡例に「Trend, projected」を 1 日の目安とは別に出す", !r.fut || (r.key.includes("pace") && r.key.includes("trf")), JSON.stringify(r.key));
     check("Kiro credits の 1 日の目安の式の答えに単位がある", r.last == null || /credits?$/.test(r.last), String(r.last));
     check("残したコミットの行は「Output (commits):」（日本語の 産出（コミット） と同じ）", r.out);
-    await p.keyboard.press("Escape"); await pause();
+    await p.keyboard.press("Escape"); await isClosed("#md");
   });
 
   check("スクリプトのエラーがない", errors.length === 0, errors.join(" / "));
@@ -1287,7 +1317,7 @@ async function runJa(env) {
   });
 
   await step("量の名前は 1 つ", async () => {
-    await p.locator('#view button[data-v="sum"]').click(); await p.waitForTimeout(300);
+    await switchView(p, "sum");
     const txt = await p.evaluate(() => ["#kpis", "#legend", "#tl", "#review"].map(q => (document.querySelector(q) || {}).innerText || "").join("\n"));
     check("日本語の画面では、クレジットは Kiro と同じ「credits」で書く（カタカナと混ぜない）", !/クレジット/.test(txt), (txt.match(/.{0,20}クレジット.{0,10}/) || [""])[0]);
     check("日本語のサマリーでは、費用をコストと呼ばない", !/コスト/.test(await p.locator("#review .insight").innerText()));
@@ -1295,16 +1325,17 @@ async function runJa(env) {
       out: !!document.querySelector("#review .iout") && [...document.querySelector("#review .iout").querySelectorAll(":scope > h4")].map(h => [...h.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim()).join("")}));
       const n = await panelNames();
       check("日本語のパネルの名前は 投入・産出・投入単価・産出単価、内訳のカードは「産出」（「出力」は出力トークンと取り違える）", JSON.stringify(n.panels) === JSON.stringify(["投入", "産出", "投入単価", "産出単価"]) && n.out === "産出", JSON.stringify(n)); }
-    await p.locator('#view button[data-v="cal"]').click(); await p.waitForTimeout(300);
+    await switchView(p, "cal");
   });
 
   await step("前の期間からの増減の軸の名前", async () => {
     // 日本語の名前は英語のほぼ 2 倍の幅。文字の数で切ると隣の名前と重なった（「先週の同じ日数まで」と「data-pipe…」）。途中の今週で、同じ日数までと比べる形を見る
-    await p.evaluate(() => go(null)); await p.locator('#view button[data-v="sum"]').click(); await p.waitForTimeout(300);
+    await p.evaluate(() => go(null)); await switchView(p, "sum");
+    if (!await p.evaluate(() => !!WEEKS[key(st.week)])){ console.log("  skip 今週に記録がない（日本時間の月曜の朝など）ので、途中の期間の軸の名前は確かめない"); await switchView(p, "cal"); return; }
     const r = await p.evaluate(() => { const xs = [...document.querySelectorAll("#review .iwtf text.ixl")].map(e => { const b = e.getBoundingClientRect(); return {t: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(""), l: b.left, r: b.right}; });
       return {xs, bad: xs.slice(1).filter((x, i) => x.l < xs[i].r - 0.5).map(x => x.t)}; });
     check("前の期間からの増減の軸の名前が、隣の名前と重ならない", r.xs.length >= 3 && r.bad.length === 0, JSON.stringify(r.bad.length ? r.bad : r.xs.map(x => x.t)));
-    await p.locator('#view button[data-v="cal"]').click(); await p.waitForTimeout(300);
+    await switchView(p, "cal");
   });
 
   await step("月表示", async () => {
