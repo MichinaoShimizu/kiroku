@@ -460,6 +460,10 @@ function skFit(svg){
   svg.querySelectorAll("text.skf").forEach(tx => { tx.removeAttribute("visibility"); const fs = parseFloat(getComputedStyle(tx).fontSize) || 11, F = skForms(tx);
     const ok = () => { const b = tx.getBBox(); return b.width > 0 && b.x + b.width <= +tx.dataset.xmax && fs <= +tx.dataset.h + 1; };
     if (!F.length || !F.some(f => (skSet(tx, f), ok()))){ if (F.length) skSet(tx, F[0]); tx.setAttribute("visibility", "hidden"); } });
+  // 字を書けなかった帯（細い帯・どの形も入らなかった帯）だけを、図の下の一覧に出す
+  const thin = svg.parentElement && svg.parentElement.querySelector(".skthin");
+  if (thin){ const shown = new Set([...svg.querySelectorAll("text.skf")].filter(x => x.getAttribute("visibility") !== "hidden").map(x => x.dataset.b)); let any = false;
+    thin.querySelectorAll("li[data-b]").forEach(li => { li.hidden = shown.has(li.dataset.b); any ||= !li.hidden; }); thin.hidden = !any; }
   // 列の見出しは、大きくした字の頭が図の上の端（-18）からはみ出さない高さに
   svg.querySelectorAll("text.skh").forEach(tx => tx.setAttribute("y", Math.max(-2, -18 + (parseFloat(getComputedStyle(tx).fontSize) || 11) * .8).toFixed(1)));
   svg.querySelectorAll("path.sklead").forEach(x => x.remove());
@@ -481,7 +485,7 @@ function skFit(svg){
         ln.setAttribute("d", `M${tx.dataset.ex} ${mid.toFixed(1)} L${tx.dataset.c === "0" ? lx + 2 : lx - 2} ${(y - off).toFixed(1)}`); tx.before(ln); } }); }); }
 // skBack は、サンキーの名前（エージェント・プロジェクト・成果）の後ろに、カードの地の色の丸い札を敷く（色の帯の上に字が直接乗らないように）。
 // 字の幅は書体と大きさ（狭いカードでは大きくする）で変わるので、描いたあとに測って置き、画面の幅が変わったら置き直す
-function skBack(R){ cumFit(R); (R || document).querySelectorAll(".isk svg").forEach(svg => { svg.querySelectorAll("rect.skbg").forEach(x => x.remove());
+function skBack(R){ cumFit(R); cuvFit(R); (R || document).querySelectorAll(".isk svg").forEach(svg => { svg.querySelectorAll("rect.skbg").forEach(x => x.remove());
   // サンキーの字は、図が縮んでも画面で 11px より小さくしない（描いた幅 ÷ viewBox の幅を --k に入れ、CSS で割り戻す。1440 px の画面でも 8px ほどに縮んでいた）
   const w = svg.getBoundingClientRect().width, vw = svg.viewBox.baseVal.width; if (w > 0 && vw > 0){ svg.style.setProperty("--k", (vw / w).toFixed(3)); skFit(svg); }
   svg.querySelectorAll("text.skt, text.skf").forEach(tx => { if (!tx.checkVisibility() || tx.getAttribute("visibility") === "hidden") return; const b = tx.getBBox(); if (!b.width) return;
@@ -494,6 +498,22 @@ function skBack(R){ cumFit(R); (R || document).querySelectorAll(".isk svg").forE
 function cumFit(R){ (R || document).querySelectorAll(".icum svg").forEach(svg => { const w = svg.getBoundingClientRect().width, vw = svg.viewBox.baseVal.width; if (!(w > 0 && vw > 0)) return;
   svg.style.setProperty("--k", (vw / w).toFixed(3)); const a = svg.querySelector(".icnl.in"), b = svg.querySelector(".icnl.out"); if (!a || !b) return;
   const h = a.getBBox().height; if (h > 0) b.setAttribute("y", (+a.getAttribute("y") + Math.max(16, h + 2)).toFixed(1)); }); }
+// cuvFit は、単価のグラフの平均の値（text.cuv）が、表示中の期間の値（text.spc.cur）や「So far」の字に重なるとき、重ならない場所へ移す
+// （点の反対側 → 値の字の左 → 値の字の上か下の順に試す。図の外には出さない）。字の幅は書体と大きさで変わるので、描いたあとに測る。
+// 見えていないタイル（切り替えで隠したもの）は測れないので、見せたときに呼び直す（bindInsight）
+function cuvFit(R){ (R || document).querySelectorAll(".tspk svg").forEach(svg => { const c = svg.querySelector("text.cuv"); if (!c) return;
+  if (c.dataset.x == null){ c.dataset.x = c.getAttribute("x"); c.dataset.y = c.getAttribute("y"); }
+  const x0 = +c.dataset.x, y0 = +c.dataset.y; c.setAttribute("x", x0); c.setAttribute("y", y0);
+  const b0 = c.getBBox(); if (!b0.width) return;
+  const obs = [...svg.querySelectorAll("text.spc, text.sofl")].filter(o => o.checkVisibility()).map(o => o.getBBox()).filter(b => b.width);
+  const vb = svg.viewBox.baseVal, hit = b => obs.some(o => b.x < o.x + o.width + 1 && b.x + b.width > o.x - 1 && b.y < o.y + o.height && b.y + b.height > o.y);
+  const ax = [...svg.querySelectorAll("line.axis")].pop(), bot = ax ? +ax.getAttribute("y1") : vb.height, inside = b => b.y >= 0 && b.y + b.height <= bot && b.x >= 0;
+  if (!hit(b0)) return;
+  const dot = svg.querySelector("circle.cud"), cy = dot ? +dot.getAttribute("cy") : y0, h = b0.height, near = obs.filter(o => b0.x < o.x + o.width + 1 && b0.x + b0.width > o.x - 1);
+  const cands = [[x0, y0 < cy ? cy + h + 2 : cy - 6]];
+  near.forEach(o => { cands.push([o.x - 3, y0], [x0, o.y - 2 - (b0.y + b0.height - y0)], [x0, o.y + o.height + (y0 - b0.y) + 1]); });
+  for (const [x, y] of cands){ c.setAttribute("x", x.toFixed(1)); c.setAttribute("y", y.toFixed(1)); const b = c.getBBox(); if (inside(b) && !hit(b)) return; }
+  c.setAttribute("x", x0); c.setAttribute("y", y0); }); }
 addEventListener("resize", () => { clearTimeout(skBack.h); skBack.h = setTimeout(() => skBack($("#review")), 150); });
 // insPack は、サマリーのカードを列に詰めて並べる（石積み）。行ごとに高さをそろえると、低いカードの中が大きく空くので、
 // 各カードを自分の高さのまま、空いている列のいちばん上に置く。カードの高さは中身や幅で変わるので、変わるたびに測り直す
@@ -521,7 +541,7 @@ function bindInsight(R){
       const d = insPickD(pairs, sec.dataset.n, bs.map(x => x.dataset.v), pairs.has(`${sec.dataset.n}:${sec.dataset.d}`) ? sec.dataset.d : store.get(INS_SW[dg.dataset.sw], ""));
       sec.dataset.d = d; bs.forEach(x => x.setAttribute("aria-pressed", String(x.dataset.v === d))); }
     const key = sec.dataset.d ? `${sec.dataset.n}:${sec.dataset.d}` : sec.dataset.n;
-    sec.querySelectorAll("[data-ch]").forEach(x => { x.hidden = x.dataset.ch !== key; }); insLg(sec); });
+    sec.querySelectorAll("[data-ch]").forEach(x => { x.hidden = x.dataset.ch !== key; }); insLg(sec); cuvFit(sec); });
   R.querySelectorAll(".insh .ikg").forEach(insLg);
   R.querySelectorAll(".iwlink").forEach(b => b.onclick = () => insOpenWorth(b.dataset.goto, b)); // 見直す候補の 1 行
   R.querySelectorAll("details.insbrk").forEach(d => d.ontoggle = () => store.set("insBrk", d.open)); // 「内訳」を開いたかを覚える
@@ -695,13 +715,15 @@ function insSankey(){
   const xout = i => X[i] + nw + (i === 1 ? LW + nw : 0);
   const at = (i, key) => pos[i].get(key).y, lk = [...links].map(([key, v]) => [key.split("\u0000"), v]).sort(([[i1, a1, b1]], [[i2, a2, b2]]) => i1 - i2 || at(+i1, a1) - at(+i2, a2) || at(+i1 + 1, b1) - at(+i2 + 1, b2));
   // 帯の根元（出る節のすぐ右）に、その帯の量と全体に対する割合を書く。帯は出る節で縦に積まれるので、根元なら字どうしが重ならない。字の入らない細い帯は書かない（触れれば吹き出し）
-  const flab = [];
-  const paths = lk.map(([[ci, a, b], v]) => { const i = +ci, A = pos[i].get(a), Bn = pos[i + 1].get(b), h = v * sc;
+  const flab = [], thin = [];
+  const paths = lk.map(([[ci, a, b], v], j) => { const i = +ci, A = pos[i].get(a), Bn = pos[i + 1].get(b), h = v * sc;
     const y0 = A.y + A.o, y1 = Bn.y + Bn.oi; A.o += h; Bn.oi += h; const x0 = xout(i), x1 = X[i + 1], xm = (x0 + x1) / 2;
     // 量と、何に対する割合かを言葉で添えた 2 つの割合（「$16.86 · 全体の 49% · web-app の 82%」）。先の節まではみ出す字は、描いたあとに skBack が隠す（data-xmax）
     // 字は画面で 11px より小さくしないので、全部が入らない帯では短い形（量と全体の割合・量と % ・% だけ）を順に試す（data-f。skBack が選ぶ）
     const src = a.length > 14 ? a.slice(0, 13) + "…" : a, inSrc = Math.round(v * 100 / (cols[i].get(a) || v)), pa = Math.round(v * 100 / tot), m0 = `${fv(v)} · ${t("{pc}% of all", {pc: pa})}`, m1 = " · " + t("{pc}% of {name}", {name: src, pc: inSrc});
-    if (h >= 13) flab.push(`<text class="skf" data-xmax="${x1 - 4}" data-h="${h.toFixed(1)}" data-f="${esc(JSON.stringify([[m0, m1], [m0, ""], [`${fv(v)} · ${pa}%`, ""], [`${pa}%`, ""]]))}" x="${x0 + 6}" y="${(y0 + h / 2).toFixed(1)}" dominant-baseline="central"><tspan class="skm">${esc(m0)}</tspan><tspan class="skv">${esc(m1)}</tspan></text>`);
+    // 字を書けない帯（細い帯と、skFit がどの形も入らずに隠した帯）の量は、図の下の小さな一覧に（触れなくても読めるように）。どれを出すかは skFit が決める
+    thin.push(`<li data-b="${j}" hidden><i style="background:${color(i, a)}"></i><span class="skthn">${esc(a)} → ${esc(b)}</span><span class="iwv">${esc(m0)}</span></li>`);
+    if (h >= 13) flab.push(`<text class="skf" data-b="${j}" data-xmax="${x1 - 4}" data-h="${h.toFixed(1)}" data-f="${esc(JSON.stringify([[m0, m1], [m0, ""], [`${fv(v)} · ${pa}%`, ""], [`${pa}%`, ""]]))}" x="${x0 + 6}" y="${(y0 + h / 2).toFixed(1)}" dominant-baseline="central"><tspan class="skm">${esc(m0)}</tspan><tspan class="skv">${esc(m1)}</tspan></text>`);
     return `<path class="skl" data-l="${i}" data-a="${esc(a)}" data-b="${esc(b)}" d="M${x0} ${y0.toFixed(1)} C${xm} ${y0.toFixed(1)} ${xm} ${y1.toFixed(1)} ${x1} ${y1.toFixed(1)} L${x1} ${(y1 + h).toFixed(1)} C${xm} ${(y1 + h).toFixed(1)} ${xm} ${(y0 + h).toFixed(1)} ${x0} ${(y0 + h).toFixed(1)} Z" fill="${color(i, a)}"${tipAttr(`${a} → ${b}`, `${fv(v)} · ${t("{pc}% of all", {pc: Math.round(v * 100 / tot)})} · ${t("{pc}% of {name}", {name: a, pc: Math.round(v * 100 / (cols[i].get(a) || v))})}`)}/>`; }).join("");
   const fill = C[1].map(([key, v]) => { const n = pos[1].get(key);
     return `<rect class="skp" data-p="${esc(key)}" x="${X[1] + nw}" y="${n.y.toFixed(1)}" width="${LW}" height="${n.h.toFixed(1)}" fill="${color(1, key)}"${tipAttr(key, `${fv(v)} · ${shr[1].get(key)}%`)}/><rect class="skn o" data-p="${esc(key)}" x="${X[1] + nw + LW}" y="${n.y.toFixed(1)}" width="${nw}" height="${n.h.toFixed(1)}" fill="${color(1, key)}"/>`; }).join("");
@@ -724,7 +746,7 @@ function insSankey(){
   const heads = [t("Agent"), t("Project"), t("Reached GitHub?")], hx = [X[0] + nw / 2, X[1] + nw + LW / 2, X[2] + nw / 2];
   // 狭い画面の一覧：列ごとに、色の印・名前・量・割合（図の文字の代わり。読み上げもこちらで）
   const list = `<div class="sklist">${C.map((c, i) => `<div class="skcol" role="group" aria-label="${esc(heads[i])}"><h6 class="iksh">${esc(heads[i])}</h6><ul>${c.map(([key, v]) => `<li><i style="background:${color(i, key)}"></i><span class="skn2">${esc(key)}</span><span class="iwv">${esc(fv(v))}</span><b>${shr[i].get(key)}%</b></li>`).join("")}</ul></div>`).join("")}</div>`;
-  return `<div class="inshead"><h4 class="ikgh skgh">${esc(t("From input to output"))}<span data-flag="heavy"></span></h4>${mtabs}</div>${say(sy)}<figure class="insfig isk"><svg viewBox="-24 -18 ${W + 24} ${H + 18}" data-bot="${H}" role="img" aria-label="${esc(t("From input to output"))}">${heads.map((h, i) => `<text class="skh" x="${hx[i]}" y="-2">${esc(h)}</text>`).join("")}${paths}${fill}${nodes}${flab.join("")}</svg>${list}<p class="ifxs">${fx(t("Band width = the amount, written at the start of each band that has room, with its share of all and its share of the node it leaves. The right column says how far each session's work reached, from that session's own history (a tool call that ran and succeeded): Reached GitHub (a push, opening, merging or reviewing a pull request, or commenting on one or writing to an issue), Local changes only (changed files or committed, but nothing sent to GitHub), No changes (only read, searched or talked) or Not recorded (the agent doesn't record which files it edited, and the session shows nothing else it changed). What later sessions did with a session's changes is not guessed. Include pushes by hand (on by default) also counts, for sessions where AI changed files, the pushes (from this computer's git reflog) made in the session's project during it or up to 10 minutes after it; pull requests and comments made by hand can't be known without asking GitHub. The six largest projects are shown, the rest as Other. Sessions count in the period they started in, so the total can differ from the Input panel"), "", "", `<span class="skcd">${esc(t("Band width is the amount"))}</span><span class="skcl">${esc(t("Each list adds up to 100%"))}</span>`)}${k === "minutes" ? INS_STIME() : ""}</p></figure>`;
+  return `<div class="inshead"><h4 class="ikgh skgh">${esc(t("From input to output"))}<span data-flag="heavy"></span></h4>${mtabs}</div>${say(sy)}<figure class="insfig isk"><svg viewBox="-24 -18 ${W + 24} ${H + 18}" data-bot="${H}" role="img" aria-label="${esc(t("From input to output"))}">${heads.map((h, i) => `<text class="skh" x="${hx[i]}" y="-2">${esc(h)}</text>`).join("")}${paths}${fill}${nodes}${flab.join("")}</svg><div class="skthin" hidden><h6 class="iksh">${esc(t("Bands too narrow to label"))}</h6><ul>${thin.join("")}</ul></div>${list}<p class="ifxs">${fx(t("Band width = the amount, written at the start of each band that has room, with its share of all and its share of the node it leaves. The right column says how far each session's work reached, from that session's own history (a tool call that ran and succeeded): Reached GitHub (a push, opening, merging or reviewing a pull request, or commenting on one or writing to an issue), Local changes only (changed files or committed, but nothing sent to GitHub), No changes (only read, searched or talked) or Not recorded (the agent doesn't record which files it edited, and the session shows nothing else it changed). What later sessions did with a session's changes is not guessed. Include pushes by hand (on by default) also counts, for sessions where AI changed files, the pushes (from this computer's git reflog) made in the session's project during it or up to 10 minutes after it; pull requests and comments made by hand can't be known without asking GitHub. The six largest projects are shown, the rest as Other. Sessions count in the period they started in, so the total can differ from the Input panel"), "", "", `<span class="skcd">${esc(t("Band width is the amount"))}</span><span class="skcl">${esc(t("Each list adds up to 100%"))}</span>`)}${k === "minutes" ? INS_STIME() : ""}</p></figure>`;
 }
 /* 数の枠（statH）に、いつもの範囲との不等式を添える。k は MET の指標名（なければ添えない） */
 // 大きく外れた量は、値を中立の色にして札を添える（insOdd）。verd は評価の文（insVerdict）の色が付く数字で、印を重ねない

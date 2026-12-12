@@ -629,7 +629,7 @@ async function run(env) {
     const id0 = await p.evaluate(() => st.sel), hasPrev = await p.evaluate(() => !$("#sprev").disabled);
     await p.keyboard.press("ArrowLeft"); await pause();
     check("詳細を開いているあいだの ← は週ではなく前のセッションへ移る（週はそのセッションに合わせる）", await drawerOpen() && await p.evaluate(([id0, hasPrev]) => {
-      const s = DATA.find(x => x.id === st.sel); return (hasPrev ? st.sel !== id0 : st.sel === id0) && +mondayOf(new Date(s.start * 1000)) === +st.week; }, [id0, hasPrev]), await label());
+      const s = DATA.find(x => x.id === st.sel); return (hasPrev ? st.sel !== id0 : st.sel === id0) && s.start < addDays(st.week, 7) / 1000 && s.end > st.week / 1000; }, [id0, hasPrev]), await label());
     if (hasPrev){ await p.keyboard.press("ArrowRight"); await pause(); }
     check("→ で元のセッションと週に戻る", await p.evaluate(() => st.sel) === id0 && await label() === before, await label());
     await p.goBack(); await pause();
@@ -639,6 +639,132 @@ async function run(env) {
     check("Esc で閉じると、積んだ履歴も消える", !await drawerOpen() && await p.evaluate(() => history.state === null));
     await p.locator("#mode button").first().focus(); await p.keyboard.press("ArrowRight"); await pause();
     check("切り替えのボタンにいるときは → で週が変わらない", await label() === before, await label());
+  });
+
+  // 表示（カレンダー・サマリー）・週と月・期間を変えるたびに、ブラウザの履歴を 1 つ積み、戻る・進むでその表示と期間に戻る。
+  // # の付いた URL で開き直すと、同じ表示と期間から始まる（監査 2026-12-12 の L7。以前は戻るで kiroku から出てしまった）
+  if (env === envs[0]) await step("表示と期間の変更をブラウザの履歴に積む", async () => {
+    await p.goto(url); await loaded(p);
+    const S = () => p.evaluate(() => ({v: st.view, m: st.mode, d: key(st.mode === "month" ? st.month : st.week), h: location.hash, n: history.length, rd: document.querySelector("#rd").textContent, sel: st.sel}));
+    const grew = n => p.waitForFunction(n => history.length === n + 1, n, { timeout: 3000 }).catch(() => {});
+    const s0 = await S();
+    await p.keyboard.press("ArrowLeft"); await grew(s0.n); const s1 = await S();
+    await p.keyboard.press("m"); await grew(s1.n); const s2 = await S();
+    await view("sum"); const s3 = await S();
+    check("期間・週と月・表示を変えるたびに履歴が 1 つ増え、URL の # がその表示と期間を言う",
+      s1.n === s0.n + 1 && s2.n === s1.n + 1 && s3.n === s2.n + 1 && s1.h === `#view=cal&mode=week&d=${s1.d}` && s2.h === `#view=cal&mode=month&d=${s2.d}` && s3.h === `#view=sum&mode=month&d=${s3.d}`, JSON.stringify([s0, s1, s2, s3]));
+    await p.keyboard.press("m");
+    check("何も変わらない操作（月表示で M）では積まない", (await S()).n === s3.n);
+    const same = (a, b) => a.v === b.v && a.m === b.m && a.d === b.d && a.rd === b.rd;
+    const back = async want => { await p.goBack(); await p.waitForFunction(w => st.view === w.v && st.mode === w.m && key(st.mode === "month" ? st.month : st.week) === w.d, want, { timeout: 3000 }).catch(() => {}); return S(); };
+    const b2 = await back(s2), b1 = await back(s1), b0 = await back(s0);
+    check("ブラウザの戻るで、前の表示・週と月・期間へ順に戻り、ページに残る", same(b2, s2) && same(b1, s1) && same(b0, s0) && b0.h === "", JSON.stringify([b2, b1, b0]));
+    await p.goForward(); await p.waitForFunction(w => key(st.week) === w.d && st.mode === "week", s1, { timeout: 3000 }).catch(() => {});
+    check("ブラウザの進むで、また次の期間へ", same(await S(), s1), JSON.stringify(await S()));
+    // 詳細を開いたときの履歴（詳細を閉じる）はそのまま。閉じたあとの戻るで、前の期間へ
+    await (await clickableRun(p)).click(); await p.waitForFunction(() => !!st.sel);
+    await p.goBack(); await p.waitForFunction(() => !st.sel, null, { timeout: 3000 }).catch(() => {});
+    const c1 = await S();
+    check("詳細を開いてから戻ると、詳細が閉じ、期間はそのまま", !c1.sel && !await drawerOpen() && same(c1, s1), JSON.stringify(c1));
+    await p.goBack(); await p.waitForFunction(w => key(st.week) === w.d, s0, { timeout: 3000 }).catch(() => {});
+    check("もう一度戻ると、前の期間へ", same(await S(), s0), JSON.stringify(await S()));
+    // # の付いた URL を開き直すと、その表示と期間から始まる（形の合わない # は無視する）
+    await p.goto(`${url}#view=sum&mode=month&d=${s2.d}`); await p.reload(); await loaded(p);
+    const r = await S();
+    check("#view=sum&mode=month&d=… の URL で開くと、サマリーのその月から始まる", r.v === "sum" && r.m === "month" && r.d === s2.d && await p.evaluate(() => document.body.dataset.view) === "sum", JSON.stringify(r));
+    await p.goto(`${url}#view=x&mode=week&d=2026-13-45`); await p.reload(); await loaded(p);
+    const z = await S();
+    check("形の合わない # では、ふだんどおりカレンダーの週から始まる", z.v === "cal" && z.m === "week" && z.d === s0.d, JSON.stringify(z));
+    await p.goto(url); await loaded(p);
+  });
+
+  // 日曜に始まり月曜へまたがるセッションを月曜の週から開き、← → と往復すると、元のセッションと元の週に戻る。
+  // 表示中の週にかかるセッションへ移るときは、週を動かさない（監査 2026-12-12 の 7。以前は → で戻っても週が前の週のままだった）
+  if (env === envs[0]) await step("週をまたぐセッションで ← → を往復する", async () => {
+    await open();
+    const a = await p.evaluate(() => { const ws = st.week.getTime() / 1000, xs = DATA.filter(matches).sort((x, y) => x.start - y.start || (x.id < y.id ? -1 : 1));
+      const i = xs.findIndex(s => s.start >= ws); if (i < 1) return null; const s = xs[i]; s.start = ws - 60; // 前の週の日曜 23:59 に始まったことにする（終わりは月曜のまま）
+      select(s.id); return {id: s.id, week: st.week.getTime()}; });
+    if (!a){ out.push("  skip この週の前にセッションがない"); return; }
+    await p.waitForFunction(() => !$("#sprev").disabled);
+    await p.keyboard.press("ArrowLeft"); await p.waitForFunction(id => st.sel && st.sel !== id, a.id);
+    const mid = await p.evaluate(() => { const s = DATA.find(x => x.id === st.sel); return {inWeek: s.start < addDays(st.week, 7) / 1000 && s.end > st.week / 1000}; });
+    check("← で前のセッションへ移り、週はそのセッションのかかる週", mid.inWeek, JSON.stringify(mid));
+    await p.keyboard.press("ArrowRight"); await p.waitForFunction(id => st.sel === id, a.id);
+    const end = await p.evaluate(() => st.week.getTime());
+    check("→ で元のセッションと週に戻る（日曜から月曜へまたがるセッション）", end === a.week, JSON.stringify({end, want: a.week}));
+    await p.keyboard.press("Escape");
+    await p.goto(url); await loaded(p); // 書き換えた DATA を元に戻す
+  });
+
+  // 前払いのクレジット残高が尽きた上限は、解除を待つ上限の砂時計ではなく、コインの印（カレンダーの印と、流れの出来事）。読み上げの名前は今までどおり
+  await step("クレジットが尽きた上限の印", async () => {
+    await p.goto(url); await loaded(p);
+    const h = await p.evaluate(() => { const {ws, we} = period(), s = DATA.find(s => (s.limits || []).some(t => t >= ws && t < we)); if (!s) return null;
+      const at = s.limits.find(t => t >= ws && t < we); s.limitCredit = [at]; render(); return {id: s.id, at}; });
+    if (!h){ out.push("  skip この期間に上限がない"); return; }
+    const m = await p.evaluate(h => { const bs = [...document.querySelectorAll("#tl .lim")], c = bs.find(x => x.dataset.id === h.id && +x.dataset.t === h.at);
+      return c && {coin: !!c.querySelector("svg ellipse"), label: c.getAttribute("aria-label"), others: bs.filter(x => x !== c && !DATA.find(s => s.id === x.dataset.id).limitCredit).map(x => !!x.querySelector("svg ellipse"))}; }, h);
+    check("カレンダーで、クレジットが尽きた上限の印はコイン（ほかの上限は砂時計のまま）で、名前はクレジットが尽きたと言う", !!m && m.coin && /Credit balance ran out/.test(m.label) && !m.others.some(Boolean), JSON.stringify(m));
+    await p.evaluate(id => select(id), h.id); await p.waitForSelector("#panel .tl li.ev.warn");
+    const f = await p.evaluate(at => { const li = document.querySelector(`#panel .tl li.ev.warn[data-t="${at}"]`); return li && {coin: !!li.querySelector("svg ellipse"), text: li.textContent}; }, h.at);
+    check("流れの出来事でも、クレジットが尽きた上限はコインの印", !!f && f.coin && /Credit balance ran out/.test(f.text), JSON.stringify(f));
+    await p.keyboard.press("Escape");
+    await p.goto(url); await loaded(p); // 書き換えた DATA を元に戻す
+  });
+
+  // 単価のグラフの平均の値（text.cuv）は、表示中の期間の値・「So far」に重ならない（監査 2026-12-12 の 4。最後の点で 8〜17 px 重なっていた）。
+  // 5 週ぶん、単価の 2 つのパネルの量と割る数を順に切り替えて確かめる
+  await step("単価のグラフの平均の値が、表示中の期間の値に重ならない", async () => {
+    await open(); await view("sum");
+    const saved = await p.evaluate(() => JSON.stringify(Object.entries(localStorage))); // 切り替えた選択は覚えられるので、あとで元に戻す
+    const bad = [];
+    for (let w = 0; w < 5; w++){
+      if (w){ await p.keyboard.press("ArrowLeft"); await p.waitForFunction(() => document.querySelector("#review .ik-unit, #review .ik-uin")); }
+      bad.push(...await p.evaluate(() => { const R = [], hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        const look = sec => { const tl = [...sec.querySelectorAll(".ikrow > .itile")].find(x => !x.hidden), c = tl && tl.querySelector("text.cuv"); if (!c || !c.checkVisibility()) return;
+          const cb = c.getBoundingClientRect(); tl.querySelectorAll("text.spc.cur, text.sofl").forEach(o => { if (o.checkVisibility() && hit(cb, o.getBoundingClientRect())) R.push(`${document.querySelector("#rd").textContent} ${tl.dataset.ch}: ${c.textContent} / ${o.textContent}`); }); };
+        document.querySelectorAll("#review .ik-unit, #review .ik-uin").forEach(sec => {
+          const ns = [...sec.querySelectorAll('.iksw:not([data-dim="d"]) [data-v]')].filter(b => !b.hidden);
+          (ns.length ? ns : [null]).forEach(nb => { if (nb) nb.click(); [...sec.querySelectorAll('.iksw[data-dim="d"] [data-v]')].filter(b => !b.hidden).forEach(db => { db.click(); look(sec); }); }); });
+        return R; }));
+    }
+    check("単価のグラフで、平均の値が表示中の期間の値・「So far」に重ならない", bad.length === 0, JSON.stringify(bad.slice(0, 6)));
+    await p.evaluate(j => { localStorage.clear(); for (const [k, v] of JSON.parse(j)) localStorage.setItem(k, v); }, saved);
+    await p.goto(url); await loaded(p);
+  });
+
+  // サンキーで字を書けない細い帯は、その量を図の下の一覧に出す（触れなくても読める）。スマホの表（600 px 以下）は今までどおりで、一覧は出さない（監査 2026-12-12 の 6）
+  await step("サンキーの細い帯の量", async () => {
+    await open(); await view("sum");
+    const fig = p.locator("#review .isk").first(); await fig.scrollIntoViewIfNeeded();
+    await p.waitForFunction(() => { const s = document.querySelector("#review .isk svg"); return s && (!s.checkVisibility() || s.style.getPropertyValue("--k")); });
+    const r = await p.evaluate(() => { const f = document.querySelector("#review .isk"), svg = f.querySelector("svg"), th = f.querySelector(".skthin"), n = svg.querySelectorAll("path.skl").length;
+      const lab = new Set([...svg.querySelectorAll("text.skf")].filter(x => x.getAttribute("visibility") !== "hidden").map(x => x.dataset.b));
+      const listed = th ? [...th.querySelectorAll("li[data-b]:not([hidden])")].map(x => x.dataset.b) : [];
+      return {n, lab: lab.size, listed: listed.length, both: listed.filter(b => lab.has(b)).length, shown: !!th && th.checkVisibility(), chart: svg.checkVisibility(), list: f.querySelector(".sklist").checkVisibility()}; });
+    if (r.chart) check("サンキーで字のない帯は、どれも図の下の一覧に量が出る（字のある帯は出さない）", r.n > 0 && r.lab + r.listed === r.n && !r.both && r.shown === r.listed > 0, JSON.stringify(r));
+    else check("スマホのサンキーは表だけで、細い帯の一覧は出さない", r.list && !r.shown, JSON.stringify(r));
+    await view("cal");
+  });
+
+  // 検索の結果の 2 つの枠は、画面の下の端まで伸び（以前は 1440×900 で下に 250 px ほど空いていた）、下に続きがあるあいだは下の端をぼかす。
+  // プロジェクトの札の数は、セッションとコミットを分けて出す（以前は足した数で、何の数かわからなかった）
+  await step("検索の結果の枠と札の数", async () => {
+    await p.goto(url); await loaded(p);
+    await p.locator("#q").fill("a"); await p.waitForFunction(() => document.querySelector("#sres .srgrid .panel"));
+    const r = await p.evaluate(() => { const ps = [...document.querySelectorAll("#sres .srgrid .panel")].map(x => { const b = x.getBoundingClientRect(); return {top: Math.round(b.top), bottom: Math.round(b.bottom), over: x.scrollHeight > x.clientHeight + 4, down: x.classList.contains("srdown")}; });
+      const ch = document.querySelector("#sres .srp"), n = (document.querySelector("#sres .srgrid .panel").textContent.match(/Sessions · (\d+)/) || [])[1];
+      return {ps, ih: innerHeight, chip: ch ? ch.textContent : null, aria: ch ? ch.getAttribute("aria-label") : null, label: (document.querySelector("#sres .srpl") || {}).textContent, n}; });
+    const p0 = r.ps[0], side = r.ps.length === 2 && r.ps[0].top === r.ps[1].top;
+    check("検索の結果の枠は、画面の下の端まで伸びる（横に並ぶときは下に 60 px 以上空けない。縦に並ぶときも画面の高さまで）",
+      side ? r.ps.every(x => x.bottom <= r.ih && x.bottom >= r.ih - 60) : p0.bottom - p0.top >= Math.min(r.ih - 140, 600) && p0.bottom - p0.top <= r.ih, JSON.stringify(r));
+    check("下に続きがある枠は、下の端をぼかす", r.ps.every(x => x.down === x.over) && r.ps.some(x => x.over), JSON.stringify(r.ps));
+    await p.evaluate(() => { const x = document.querySelector("#sres .srgrid .panel"); x.scrollTop = x.scrollHeight; x.dispatchEvent(new Event("scroll")); });
+    check("最後までスクロールすると、ぼかしが消える", !await p.evaluate(() => document.querySelector("#sres .srgrid .panel").classList.contains("srdown")));
+    check("プロジェクトの札は、セッションとコミットの数を分けて出し、並びの頭で何の数かを言う",
+      r.label === "By project (sessions · commits)" && /^All projects \d+ · \d+$/.test(r.chip || "") && new RegExp(`^All projects: ${r.n} sessions?, \\d+ commits?$`).test(r.aria || ""), JSON.stringify(r));
+    await p.locator("#q").fill(""); await p.waitForFunction(() => document.querySelector("#sres").hidden);
   });
 
   await step("コストと残ったもの", async () => {
@@ -915,7 +1041,7 @@ async function run(env) {
     check("検索結果が出る", heading === "Search results", heading);
     check("検索の最中は結果だけ（期間の行・凡例・カレンダー・サマリーは隠す）", await p.evaluate(() => document.querySelector("#sres").checkVisibility() && ["#tl", "#review", "#legend", ".week"].every(q => !document.querySelector(q).checkVisibility())));
     check("一致したセッションがある", await p.locator(".srow[data-s]").count() > 0, word);
-    check("検索結果は枠の中でスクロールする（どの一覧も長くなりすぎない）", await p.evaluate(() => [...document.querySelectorAll("#sres .panel")].every(e => e.getBoundingClientRect().height <= Math.min(innerHeight * .52, 520) + 1)));
+    check("検索結果は枠の中でスクロールする（どの一覧も画面の高さより長くならない）", await p.evaluate(() => [...document.querySelectorAll("#sres .panel")].every(e => e.getBoundingClientRect().height <= innerHeight + 1)));
     const more = p.locator("#srmS");
     if (await more.count()){ const before = await p.locator(".srow[data-s]").count();
       await more.click(); await pause();

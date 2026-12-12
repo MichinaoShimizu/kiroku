@@ -209,7 +209,7 @@ function monthGrid(shown, ms, me, todayKey){
   if (!un && !META.scope && !(S && S.days.some(d => d && d.active))){ // 記録のない月も空のマスを描き、上に「ない」の 1 行と、記録のある最後の月へ行くボタン
     const last = DATA.length ? monthOf(new Date(lastEnd(DATA) * 1000)) : null, jump = last && last.getTime() !== st.month.getTime();
     note = emptyNote(t("No records in {month}.", {month: dMY(st.month)}), jump ? t("Go to the latest month with records ({month})", {month: dMY(last)}) : "");
-    noteGo = () => { st.month = last; st.sel = null; st.animate = true; render(); }; }
+    noteGo = () => { st.month = last; st.sel = null; st.animate = true; render(); navPush(); }; }
   const wks = []; for (let r = 0; r < 6 && addDays(first, 7*r).getTime()/1000 < me; r++) wks.push(addDays(first, 7*r));
   const kinds = useKinds([...(S ? S.days : []), ...wks.map(wk => (WEEKS[key(wk)] || {}).usage)]);
   const SH = SHADE(), days = S ? S.days : [], sk = calPick(days).k; kinds.k = sk;
@@ -280,7 +280,7 @@ function timeline(shown, inWeek, ws, we, todayKey){
     const last = !inWeek.length && !META.scope && DATA.length ? mondayOf(new Date(lastEnd(DATA) * 1000)) : null, jump = last && last.getTime() !== st.week.getTime();
     note = emptyNote(inWeek.length ? t("No sessions match the current filters.") : META.scope ? t("This file has no records for this week.") : st.week.getTime() === mondayOf(today0()).getTime() ? t("No records this week.") : t("No records in the week of {date}.", {date: dMD(st.week)}),
       jump ? t("Go to the latest week with records ({date})", {date: dMD(last)}) : "");
-    noteGo = () => { st.week = last; st.sel = null; st.animate = true; render(); scrollToWork(); };
+    noteGo = () => { st.week = last; st.sel = null; st.animate = true; render(); scrollToWork(); navPush(); };
   }
   const keep = T.querySelector(".calscroll"), top = keep ? keep.scrollTop : null;
   const nowS = nowMs()/1000, w = WEEKS[key(st.week)];
@@ -355,7 +355,7 @@ function timeline(shown, inWeek, ws, we, todayKey){
     limitHits(ds, de).filter(h => matches(h.s)).forEach(h => { // 上限の印は、そのセッションの帯の右端に置く（隣の帯の上に出して、ほかの作業の印に見えないように。左端だと名前の頭を隠す）
       const bk = blocks.find(b => b.s === h.s && b.a <= h.t && h.t <= b.b) || blocks.find(b => b.s === h.s), left = bk ? `left:calc((100% - var(--g)) * ${(bk.l + bk.w).toFixed(4)} - 3px);transform:translateX(-100%);` : "";
       const lt = when => h.c ? t("{time} Credit balance ran out (add credits) · {title}", {time: when, title: h.s.title}) : t("{time} Hit the usage limit · {title}", {time: when, title: h.s.title}); // クレジットが尽きたものは、上限に達したとは言わない
-      html += `<button class="lim" data-id="${esc(h.s.id)}" data-t="${h.t}" style="${left}top:${Y(clockH(day, h.t))}px" title="${esc(lt(hm(h.t)))}" aria-label="${esc(lt(md(h.t) + " " + hm(h.t)))}">${ico("limit")}<span class="sr">${esc(t("Limit"))}</span></button>`; }); // 印だけ（狭い帯の名前を隠さないように。名前は読み上げと title）
+      html += `<button class="lim" data-id="${esc(h.s.id)}" data-t="${h.t}" style="${left}top:${Y(clockH(day, h.t))}px" title="${esc(lt(hm(h.t)))}" aria-label="${esc(lt(md(h.t) + " " + hm(h.t)))}">${ico(h.c ? "coin" : "limit")}<span class="sr">${esc(t("Limit"))}</span></button>`; }); // 印だけ（狭い帯の名前を隠さないように。名前は読み上げと title）
     if (d === nowCol) html += `<div class="nowline" style="top:${Y(nowH)}px"></div>`;
     cols += `<div class="day${wkc(day.getDay())}${isToday?" today":""}" style="height:${H}px;--g:${marks.length ? 18 : 0}px;--e0:${E0}px;--ch:${fold ? CAL_D0 : 0}">${html}</div>`;
   }

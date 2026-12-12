@@ -1,0 +1,2 @@
+- Unit cost charts: the running average's value no longer overlaps the value of the period shown at the last point
+- Moving between sessions with ← → in the details keeps the week or month shown when the session falls in it, so moving back returns to the same session and the same week (a session that started on Sunday and ran into Monday left the calendar on the previous week)

@@ -227,3 +227,24 @@ func TestLongCtxThresholdWording(t *testing.T) {
 		}
 	}
 }
+
+// ガイドの言葉の決まりは「日本語でも credits は英語のまま」だが、画面は Claude Code の前払いのクレジット残高を「クレジット残高」と書く。
+// 決まりの文がこの違い（Kiro credits とは別のもの）を言っていること（C4、監査 2026-12-12）
+func TestGuideCreditBalanceWording(t *testing.T) {
+	if !strings.Contains(template, "クレジット残高") {
+		t.Skip("the view no longer says クレジット残高")
+	}
+	guide, err := os.ReadFile("../../docs/guide.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(guide), "\n") {
+		if strings.Contains(line, "credits stay in English") {
+			if !strings.Contains(line, "クレジット残高") || !strings.Contains(line, "prepaid credit balance") {
+				t.Errorf("docs/guide.md: the rule that credits stay in English must also say that Claude Code's prepaid credit balance is クレジット残高, a different thing from Kiro credits")
+			}
+			return
+		}
+	}
+	t.Error("docs/guide.md: the wording rule \"credits stay in English\" was not found")
+}

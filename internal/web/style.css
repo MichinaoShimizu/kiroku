@@ -222,6 +222,11 @@ button.kpi:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .sflags{margin:14px 0 0} /* 詳細の頭の、このセッションが関係する見直す候補 */
 .srbox{margin:0 0 18px}
 .srbox .srgrid .panel{max-height:min(52vh,520px);overflow:auto;overscroll-behavior:contain} /* 結果が多くても、カレンダーを画面の外へ押し出さない（結果は枠の中でスクロール） */
+/* 枠の高さは srFit が画面の下まで伸ばす。中にまだ結果があることがわかるよう、スクロールバーをいつも見せ、下に続きがあるあいだ（.srdown）は枠の下の端をぼかす */
+.rvgrid.srgrid{padding-bottom:0}
+.srbox .srgrid .panel{scrollbar-width:thin;scrollbar-color:var(--ink-3) transparent;scrollbar-gutter:stable}
+.srbox .srgrid .panel.srdown{-webkit-mask-image:linear-gradient(#000 calc(100% - 56px),rgb(0 0 0 / .25));mask-image:linear-gradient(#000 calc(100% - 56px),rgb(0 0 0 / .25))}
+.srpl{align-self:center;margin-right:2px;font-size:var(--fs-xs);color:var(--ink-3)}
 .srmore{margin-top:10px}
 .skip{position:absolute;left:-9999px;top:auto}
 .skip:focus{position:fixed;left:16px;top:72px;z-index:30;padding:8px 12px;border:1px solid var(--rule-2);border-radius:8px;background:var(--surface);font-size:var(--fs-sm);color:var(--acc-ink)}
@@ -696,6 +701,13 @@ body[data-view="prs"] .wk .nav,body[data-view="prs"] .wk .nav .view-controls{mar
   .prtable td.prrepo,.prtable td.prwhat,.prtable td.prses,.prtable td.pract{grid-column:1/-1}
   .prtable td.prses::before,.prtable td.prst::before,.prtable td.prup::before,.prtable td.pract::before{content:attr(data-l);display:block;margin-bottom:2px;font-size:var(--fs-2xs);color:var(--ink-3)}
   .prtable td.pract{padding-top:10px;border-top:1px solid var(--rule-2)}
+}
+/* 広めのカード（タブレットや狭いウィンドウ）は 2 列に。左にリポジトリ・タイトル・状況と更新、右にセッションとコピーのボタン
+   （1 列のままでは、カードの左 6 割に詰まって右が空き、ページが縦に長くなっていた） */
+@media (min-width:700px) and (max-width:1279px){
+  .prtable tr{grid-template-columns:minmax(0,240px) minmax(0,1fr) minmax(220px,1fr);grid-template-areas:"repo repo ses" "what what ses" "st up act";justify-content:stretch;align-items:start;gap:8px 24px}
+  .prtable td.prrepo{grid-area:repo}.prtable td.prwhat{grid-area:what}.prtable td.prses{grid-area:ses}.prtable td.prst{grid-area:st}.prtable td.prup{grid-area:up}
+  .prtable td.pract{grid-area:act;padding-top:0;border-top:0}
 }
 @media (max-width:480px){.prtable tr{grid-template-columns:repeat(2,minmax(0,1fr))}.prtable td.prst{grid-column:1/-1}} /* 段の名前が重ならないよう、状況は 1 行ぶん */
 /* 数字の内訳（metric.js） */
@@ -1336,7 +1348,12 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 .isk .sklist li i{width:9px;height:9px;border-radius:50%}.isk .sklist li b{text-align:right;font-variant-numeric:tabular-nums}
 .isk .sklist .skn2{min-width:0;overflow-wrap:anywhere}
 .isk .skcl{display:none}
-@media (max-width:600px){.inscol .isk>svg{display:none}.isk .sklist{display:grid}.isk .skcd{display:none}.isk .skcl{display:inline}} /* スマホでは、縮んで読めない図の代わりに、同じ数の表だけを出す（添え書きも表のものに） */
+/* 字を書けない細い帯の量（図の下の小さな一覧。狭い画面では、同じ数が下の表にあるので出さない） */
+.isk .skthin{margin-top:6px}.isk .skthin .iksh{padding:0;margin:0 0 4px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-3)}
+.isk .skthin ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:var(--fs-xs);color:var(--ink-2)}
+.isk .skthin li{display:inline-flex;align-items:center;gap:6px;min-width:0}.isk .skthin li[hidden]{display:none}.isk .skthin li i{flex:none;width:8px;height:8px;border-radius:2px}
+.isk .skthin .skthn{overflow-wrap:anywhere}.isk .skthin .iwv{font-variant-numeric:tabular-nums;color:var(--ink-3)}
+@media (max-width:600px){.inscol .isk>svg{display:none}.isk .skthin{display:none}.isk .sklist{display:grid}.isk .skcd{display:none}.isk .skcl{display:inline}} /* スマホでは、縮んで読めない図の代わりに、同じ数の表だけを出す（添え書きも表のものに） */
 .ikgh .iksw{flex-wrap:wrap;overflow:visible;max-width:100%} /* 割る数は 4 つあるので、狭いパネルでは折り返す（横にはみ出して隠さない） */
 /* 数字の大きさの段：4 つのパネルの値がページでいちばん大きく太い数字（hero）。内訳のカードの値（出力の行・使い方などの数の枠）は 1 段小さくそろえる。
    「vs last week」や式などの添え書きは小さく淡いまま */

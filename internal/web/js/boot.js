@@ -14,8 +14,12 @@ if (DATA.length && !MONTHS[mkey(st.month)]) st.month = monthOf(new Date(DATA[DAT
 if (META && META.scope){ const f = scopeStart(); st.week = mondayOf(f); st.month = monthOf(f); st.mode = META.scope.mode;
   const bar = $("#scopebar"); bar.textContent = ""; bar.insertAdjacentHTML("beforeend", scopeNote()); bar.hidden = false;
   if (META.scope.mode === "week") $("#mode").hidden = true; }
+// URL の #view=…&mode=…&d=…（表示・期間の履歴。navPush）があれば、その表示・期間から開く。なければ上で決めたもの（戻るでここへ来たときも、これに戻す）
+NAV0 = navHash();
+{ const o = navParse(location.hash); if (o){ navSet(o); st.view = o.view; showView(); } }
 mq.addEventListener("change", () => { ph(); render(); });
 render(); scrollToWork(); openAtWork();
+if (st.view === "prs") prsShow();
 }
 // 文言・入力欄・テーマは、データを待たずに整える（kiroku serve で data.json を読んでいるあいだも、見た目がそろうように）
 applyStaticText();

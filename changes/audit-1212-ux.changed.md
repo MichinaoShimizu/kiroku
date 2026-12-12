@@ -1,0 +1,4 @@
+- The pull requests page of `kiroku serve --prs` lays each card out in two columns on windows from 700px to 1279px wide (repository, title, status and last update on the left; sessions and prompts on the right), instead of leaving the right part of every card empty
+- Search results: the Sessions and Commits boxes reach down to the bottom of the window, show their scroll bar and fade at the bottom while more results are below. The project buttons show sessions and commits separately ("web-app 120 · 65", under "By project (sessions · commits)") instead of their sum, and the agent buttons say they count sessions
+- A usage limit hit where Claude Code's prepaid credit balance ran out is marked with a stack of coins, on the calendar and in the prompt flow, instead of the hourglass of a limit that resets
+- From input to output lists the amounts of the bands too thin for a label under the chart ("Bands too narrow to label")

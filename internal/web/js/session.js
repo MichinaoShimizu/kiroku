@@ -216,7 +216,7 @@ function flowEvents(s){ // l: 何が起きたか / d: 中身（狭い画面で�
   (s.prAt || []).forEach(p => ev.push({t: p.t, k: "pr", l: t("Created a pull request"), d: `<button class="evd" data-pr="${esc(prKey(s, p))}">${esc(p.url ? prName(p.url) : t("Pull request"))}</button>`}));
   const actL = {merge: t("Merged a pull request"), approve: t("Approved a pull request"), review: t("Reviewed a pull request")};
   (s.prActs || []).forEach(a => { if (actL[a.k]) ev.push({t: a.t, k: "pr", l: actL[a.k], d: a.ref ? `<span class="evd mono">${esc(a.ref)}</span>` : ""}); }); // AI がした PR のマージ・レビュー。どの PR かは、コマンドや MCP の引数に番号があるときだけ
-  (s.limits || []).forEach((at, i) => { const c = limitCredit(s, at), r = c ? "" : limitReset(s, i); ev.push({t: at, k: "warn", l: c ? t("Credit balance ran out (add credits)") : t("Hit a usage limit"), d: r ? `<span class="evd">${esc(t("resets {time}", {time: r}))}</span>` : ""}); }); // 解除の時刻はエラー文のまま（日付や時間帯がないこともある）
+  (s.limits || []).forEach((at, i) => { const c = limitCredit(s, at), r = c ? "" : limitReset(s, i); ev.push({t: at, k: "warn", ic: c ? "coin" : undefined, l: c ? t("Credit balance ran out (add credits)") : t("Hit a usage limit"), d: r ? `<span class="evd">${esc(t("resets {time}", {time: r}))}</span>` : ""}); }); // 解除の時刻はエラー文のまま（日付や時間帯がないこともある）
   (s.interruptsAt || []).forEach(at => ev.push({t: at, k: "int", l: t("Interrupted")}));
   (s.compactions || []).forEach((at, i) => { const k = compactKind(s, i); ev.push({t: at, k: "cmp", l: t("Conversation compacted"), d: k ? `<span class="evd">${esc(k)}</span>` : ""}); });
   (s.notes || []).forEach(x => { if (x.t) ev.push({t: x.t, k: `note ${x.kind}`, ic: NOTE_ICON[x.kind] || "note", l: NOTE_LABEL()[x.kind] || NOTE_LABEL().other, d: `<span class="evd">${esc(x.text)}</span>`}); }); // 人が打っていないもの（通知・要約など）
@@ -399,9 +399,15 @@ function focusOpener(sel, from){ // 閉じたら、詳細を開いた要素（�
 // 前後のセッション（いま見えている条件で絞ったセッションを、始まった順に並べたときの前と次）。詳細の上の帯の ‹ › と ←→ で移る
 function sesNeighbors(id){ const xs = DATA.filter(matches).sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1)), i = xs.findIndex(s => s.id === id);
   return i < 0 ? {} : {prev: xs[i - 1], next: xs[i + 1]}; }
-// goSession は、前後のセッションへ移る（戻るの積み上げには入れない。カレンダーもそのセッションの週・月へ）
-function goSession(s){ if (!s) return; const d = new Date(s.start * 1000);
-  if (st.mode === "month") st.month = monthOf(d); else st.week = mondayOf(d);
+// goSession は、前後のセッションへ移る（戻るの積み上げには入れない。カレンダーもそのセッションの週・月へ）。
+// 表示中の週・月にかかるセッション（日曜から月曜へまたがるものなど）なら、週・月はそのまま。
+// 前後に移って戻ってきたセッションは、そのセッションを見ていたときの週・月に戻す（← → で元のセッションと週に戻る）。覚えは詳細を閉じるまで
+const sesWk = new Map();
+function goSession(s){ if (!s) return; const d = new Date(s.start * 1000), M = st.mode === "month", cur = M ? st.month : st.week;
+  if (st.sel) sesWk.set(st.sel, {mode: st.mode, at: cur.getTime()});
+  const ws = cur.getTime() / 1000, we = (M ? new Date(cur.getFullYear(), cur.getMonth() + 1, 1) : addDays(cur, 7)).getTime() / 1000, was = sesWk.get(s.id);
+  if (was && was.mode === st.mode){ if (M) st.month = new Date(was.at); else st.week = new Date(was.at); }
+  else if (!(s.start < we && s.end > ws)){ if (M) st.month = monthOf(d); else st.week = mondayOf(d); }
   st.sel = s.id; tipOff(); render(); flowToTop(); dtopSync(); }
 // flowToTop は、詳細をプロンプトの流れの始まりから読める位置に戻す。全画面と、流れが下にある狭い画面では流れの見出しを上端に、
 // 広い画面では詳細のいちばん上に（流れは左の列の頭から見えている）。位置は描いた後の実際の座標で測る
@@ -422,6 +428,7 @@ function toggleFlowFull(on){ const D = $("#drawer"), v = on ?? !D.classList.cont
 function select(id){ // 詳細の中で別の詳細へ移ったときは、戻れるように前のものを積む
   if (id && !st.sel) focusDrawer.next = openerOf(lastClick) || openerOf(document.activeElement);
   if (id && st.sel && id !== st.sel){ st.back.push(st.sel); (st.backTop ||= []).push($("#panel").scrollTop); } else if (!id){ st.back = []; st.backTop = []; } // 戻ったとき、読んでいた位置に戻す
+  if (!id || !st.sel) sesWk.clear(); // 前後のセッションの週の覚えは、詳細を開き直したら・閉じたら捨てる
   if (!id || !DATA.some(x => x.id === id)) $("#drawer").classList.remove("flowfull"); // 閉じたとき・セッション以外の詳細では、全画面をやめる
   st.sel = id; tipOff(); render(); if (id) $("#panel").scrollTop = 0; dtopSync(); }
 // 詳細の題名が上へ流れて見えなくなったら、上の帯（#dtop）に小さく出す（どの詳細を読んでいるかわからなくならないように）
