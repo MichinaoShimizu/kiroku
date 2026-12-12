@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -625,5 +626,37 @@ func TestOpenWithKeyReportsBrowserFailure(t *testing.T) {
 	err := openWithKey("http://localhost:8484/")
 	if err == nil || !strings.Contains(err.Error(), "xdg-open") || !strings.Contains(err.Error(), filepath.Join(dir, "open.html")) {
 		t.Fatalf("openWithKey = %v, want the launch error and the path of open.html", err)
+	}
+}
+
+// 合っている ?key=（以前の版のアドレス）が来たら、ページと同じく、ターミナルにも 1 度だけ鍵の変え方を出す（その鍵はブラウザーの
+// 履歴に残っているので）。鍵そのものは出さない。違う鍵では何も出さない（鍵を当てられたかを知らせない）。鍵は変えない
+func TestOldKeyWarnsInTerminal(t *testing.T) {
+	var out bytes.Buffer
+	oldW := logw
+	logw = &out
+	t.Cleanup(func() { logw = oldW })
+	oldKeyWarn = sync.Once{}
+	t.Cleanup(func() { oldKeyWarn = sync.Once{} })
+	key := strings.Repeat("ab", 32)
+	h := requireKey("127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	get := func(target string) int {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", target, nil)
+		r.Host = "127.0.0.1:8484"
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if get("/?key="+strings.Repeat("cd", 32)) != http.StatusForbidden || out.Len() != 0 {
+		t.Fatalf("違う鍵で出した: %q", out.String())
+	}
+	for range 2 {
+		if get("/?key="+key) != http.StatusForbidden {
+			t.Fatal("合っている ?key= を受け付けた")
+		}
+	}
+	s := out.String()
+	if strings.Count(s, "?key=") != 1 || !strings.Contains(s, "serve-key") || strings.Contains(s, key) {
+		t.Errorf("ターミナル = %q, want 1 度だけ、鍵を含まない警告", s)
 	}
 }
