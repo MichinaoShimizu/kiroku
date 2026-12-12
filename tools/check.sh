@@ -51,7 +51,8 @@ step() {
 }
 
 gofmt_clean() {
-  out=$(gofmt -l .) || return 1
+  # go.mod の toolchain の gofmt を使う（PATH の gofmt は古い Go のことがあり、整え方が CI と違う。Go 1.27 で表の揃え方が変わった）
+  out=$("$(go env GOROOT)/bin/gofmt" -l .) || return 1
   [ -z "$out" ] && return 0
   echo "$out"
   return 1
