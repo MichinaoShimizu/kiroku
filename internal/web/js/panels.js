@@ -72,8 +72,11 @@ function searchPanel(){
 // 枠の上から画面の下までが狭いとき（縦に並べた 2 つ目の枠など）は、見出しの下の画面の高さまで（ページをスクロールして見る）
 function srFit(){ const R = $("#sres"); if (!R || R.hidden) return;
   const hdr = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hdr")) || 64;
-  const fit = []; R.querySelectorAll(".srgrid .panel").forEach(p => { const top = p.getBoundingClientRect().top + scrollY, room = innerHeight - top - 16;
-    p.style.maxHeight = Math.round(room >= 360 ? room : Math.max(320, innerHeight - hdr - 24)) + "px"; if (room >= 360) fit.push([p, room]); });
+  const ps = [...R.querySelectorAll(".srgrid .panel")], tops = ps.map(p => Math.round(p.getBoundingClientRect().top));
+  // 縦に並ぶとき（狭い画面）は、ページをスクロールして読むので、どの枠も画面の高さ（見出しの下）まで。画面の下の端に合わせて縮めない
+  const side = ps.length > 1 && tops.every(t => t === tops[0]);
+  const fit = []; ps.forEach(p => { const top = p.getBoundingClientRect().top + scrollY, room = innerHeight - top - 16, full = Math.max(320, innerHeight - hdr - 24);
+    p.style.maxHeight = Math.round(side || ps.length === 1 ? (room >= 360 ? room : full) : full) + "px"; if ((side || ps.length === 1) && room >= 360) fit.push([p, room]); });
   // 枠の下の余白（ページの下の端まで）の分だけページがスクロールするなら、その分だけ縮める（枠の下の端が画面の下に来るように）
   const ex = document.documentElement.scrollHeight - innerHeight; if (ex > 0) fit.forEach(([p, room]) => { p.style.maxHeight = Math.round(Math.max(360, room - ex)) + "px"; });
   // 下に続きがあるあいだは、枠の下の端をぼかす（.srdown。最後まで読むと消える）
