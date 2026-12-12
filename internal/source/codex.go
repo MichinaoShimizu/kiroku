@@ -100,9 +100,13 @@ type codexFile struct {
 	copiedMeta            bool       // ほかのスレッドの session_meta（写した親のもの）があった
 	copied                []core.Obj // codexSkipMarker で、印を待っているあいだの行（印があれば捨てる）
 	first                 core.Obj   // 印を待っているあいだの、時刻のある最初の行（codexSameWrite。keep で copied に置かなくても）
-	// keep は、印を待つあいだ copied に置く行（nil ならすべて）。CodeEdits は使う行だけを置き、印のない大きなフォークで
-	// ファイル全体をメモリに置かない。
+	// keep は、印を待つあいだ copied に置く行（nil ならすべて）。CodeEdits は使う行だけを置く。
 	keep func(core.Obj) bool
+	// late は、印を待つあいだに first から codexCopyWindow より後の行が来た（このあとの印は写しの終わりにならない）。
+	// それからは行を置かずにそのまま時刻で分け、印が来ても同じにする。overflow は、置いた行が codexCopyMax を超えた
+	// （ふつうは写しと印を 1 回で書いた大きなフォーク。置いた行を捨て、印が来なければ数えない）。
+	// どちらも、印のない大きなフォークでファイル全体をメモリに置かないため
+	late, overflow bool
 }
 
 // meta は session_meta の行を読む。最初のものがこのスレッドのもので、2 つめからは写した親のもの。最初のものなら true。
@@ -158,13 +162,36 @@ func (cf *codexFile) own(e core.Obj, handle func(core.Obj)) {
 		}
 	case codexSkipMarker:
 		if !codexOwnSettings(e, cf.id) {
-			if cf.first == nil && ts(e["timestamp"]) != nil {
+			t := ts(e["timestamp"])
+			if cf.first == nil && t != nil {
 				cf.first = e
 			}
-			if cf.keep == nil || cf.keep(e) {
+			if !cf.late && t != nil {
+				if f := ts(cf.first["timestamp"]); *t-*f > codexCopyWindow {
+					// ここから後の印は写しと一緒に書いたものではない（codexSameWrite が偽になる）ので、印が来ても来なくても
+					// 時刻で分けることになる。置いた行を渡し、このあとは置かずに分ける（時刻の順に書くファイルなら結果は同じ）
+					cf.late = true
+					cf.flush(handle)
+				}
+			}
+			if cf.before(e) {
+				return // 印が来ても来なくても数えない行（session_meta の時刻より前）は置かない
+			}
+			if cf.late {
+				handle(e)
+				return
+			}
+			if len(cf.copied) >= codexCopyMax {
+				cf.overflow, cf.copied = true, nil
+			}
+			if !cf.overflow && (cf.keep == nil || cf.keep(e)) {
 				cf.copied = append(cf.copied, e)
 			}
 			return
+		}
+		if cf.late {
+			cf.skip = codexSkipTime
+			break // 印より前の自分の行はもう渡した
 		}
 		// レビュー用のサブエージェントは親の履歴を写さずに始め（tasks/review.rs の initial_history が None）、
 		// 自分のスレッド ID の thread_settings_applied はあとでコンパクションしたときに初めて書く。
@@ -193,7 +220,7 @@ func (cf *codexFile) flush(handle func(core.Obj)) {
 			handle(e)
 		}
 	}
-	cf.copied, cf.first = nil, nil
+	cf.copied, cf.first, cf.overflow = nil, nil, false
 }
 
 // codexSkip は、親から写した行をどう見分けるか。
@@ -214,6 +241,10 @@ func codexOwnSettings(e core.Obj, id string) bool {
 
 // codexCopyWindow は、写しと印を 1 回でまとめて書いたとみなす幅（秒）。
 const codexCopyWindow = 5 * 60
+
+// codexCopyMax は、印を待つあいだ cf.copied に置く行の上限。超えたら置いた行を捨てる（codexFile.overflow）。
+// 写しと印を一緒に書いたフォークなら結果は変わらない。印がなく、同じ時刻の行がこれより多いファイルは、その行を数えない。
+const codexCopyMax = 20000
 
 // codexSameWrite は、印より前の行が印と一緒に書かれた写しか（first は印より前の、時刻のある最初の行。なければ nil）。
 // Codex は写しと印を 1 回でまとめて書き、写した行の時刻も書いたときのものなので、先頭の行と印の時刻はほとんど同じになる。

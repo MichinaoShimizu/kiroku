@@ -497,10 +497,14 @@ func LimitReset(text string) string {
 	return strings.Join(strings.Fields(m[1]), " ")
 }
 
+// privateDirSwap はテストだけが使う（確かめたあと、権限を変える前にフォルダを入れかえる）。
+var privateDirSwap func(dir string)
+
 // PrivateDir は、履歴を入れるフォルダ dir を作り、ほかの人が開けないようにする（0700）。
 // MkdirAll はもうあるフォルダの権限を変えないので、ほかの人が開けるときは 0700 に直す
 // （中のファイルは 0600 でも、ファイル名に会話の id やプロジェクトの場所が出るため）。
-// シンボリックリンクはたどらない（リンクの先の権限は変えない）。Windows では権限を使わないので作るだけ。
+// シンボリックリンクはたどらない（リンクの先の権限は変えない）。確かめたあとでリンクに入れかえられても、
+// 権限は開いたフォルダ（OpenDirNoLink）に対して変えるので、リンクの先は変えない。Windows では権限を使わないので作るだけ。
 func PrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -508,12 +512,19 @@ func PrivateDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	fi, err := os.Lstat(dir)
+	r, fi, err := OpenDirNoLink(dir)
+	if errors.Is(err, ErrLink) {
+		return nil // リンクの先は変えない（使う側がリンクかを確かめる）
+	}
 	if err != nil {
 		return err
 	}
-	if fi.IsDir() && fi.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(dir, 0o700)
+	defer r.Close()
+	if privateDirSwap != nil {
+		privateDirSwap(dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return r.Chmod(".", 0o700)
 	}
 	return nil
 }
