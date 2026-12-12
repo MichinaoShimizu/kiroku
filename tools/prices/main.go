@@ -358,10 +358,12 @@ var (
 // 節の名前は internal/core の OpenAITiers の Name と同じ。どれもなければその節を書かない（料金表に残っていれば TestPricesMatchUpstream が知らせる）。
 // 「### <名前> list pricing data」の表（あれば）も同じ節に足す。期間限定の「### <名前> promotion pricing data」は日付で料金が変わるので使わず、
 // list の表と同じモデルがそろっていることだけ確かめる（promotion だけのモデルを黙って落とさないように）。
-var openaiTiers = []struct{ heading, name string }{
-	{"### Flex pricing data", "Flex"},
-	{"### Fast pricing data", "Fast"},
-	{"### Ultrafast pricing data", "Ultrafast"},
+// parent と sub は、見出しがないときに探す別の置き場所（parent の節の中の sub の見出し）。2026-12 から、Flex の表は
+// 「### Batch pricing data」の節の中の「#### Flex」にある。
+var openaiTiers = []struct{ heading, name, parent, sub string }{
+	{"### Flex pricing data", "Flex", "### Batch pricing data", "#### Flex"},
+	{"### Fast pricing data", "Fast", "", ""},
+	{"### Ultrafast pricing data", "Ultrafast", "", ""},
 }
 
 const openaiTableHead = "| Model ID | Input | Cached input | Cache write | Output | Long input | Long cached input | Long cache write | Long output |\n|---|---|---|---|---|---|---|---|---|\n"
@@ -484,11 +486,26 @@ func parseOpenAI(page string) (string, error) {
 	tierSeen := map[string]map[string][]string{}
 	for _, tr := range openaiTiers {
 		hd := lineIndex(lines, at, tr.heading)
+		if hd >= 0 && lineIndex(lines, hd+1, tr.heading) >= 0 {
+			return "", fmt.Errorf("%q appears twice", tr.heading)
+		}
+		if hd < 0 && tr.parent != "" {
+			if pa := lineIndex(lines, at, tr.parent); pa >= 0 {
+				end := len(lines) // parent の節は、次の「### 」の見出しまで
+				for i := pa + 1; i < len(lines); i++ {
+					if strings.HasPrefix(strings.TrimSpace(lines[i]), "### ") {
+						end = i
+						break
+					}
+				}
+				hd = lineIndex(lines[:end], pa+1, tr.sub)
+				if hd >= 0 && lineIndex(lines[:end], hd+1, tr.sub) >= 0 {
+					return "", fmt.Errorf("%q appears twice under %q", tr.sub, tr.parent)
+				}
+			}
+		}
 		if hd < 0 {
 			continue
-		}
-		if lineIndex(lines, hd+1, tr.heading) >= 0 {
-			return "", fmt.Errorf("%q appears twice", tr.heading)
 		}
 		rows, err := priceTables(lines, hd)
 		if err != nil {
