@@ -6,3 +6,4 @@
 - `kiroku serve`: the cache for a faster start is no longer reused after the computer moves to a time zone that shares today's abbreviation and offset but has other daylight-saving rules (Denver and Phoenix in winter), which could put times without a zone in the wrong hour
 - Summary: the Worth a look mark next to "From input to output" announced itself as "Heaviest sessions" while opening "Long conversations"; it now has the name of the dialog it opens
 - Summary: with $10 or more so far, the end-of-period estimate in the cost tile dropped below the value at 1100–1440 px; the model mix now moves below instead. On phones, "· 2 credits over" in the top bar no longer breaks in the middle
+- Codex: gpt-5, gpt-5-mini, gpt-5-nano and gpt-5-pro, which OpenAI no longer lists, keep their last published prices, so older sessions (including gpt-5-codex) still show an estimated cost

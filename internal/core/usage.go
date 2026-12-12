@@ -60,7 +60,18 @@ var LongPrices = map[string]LongPrice{
 // 公式にキャッシュ書き込み・キャッシュ済み入力の料金がない（"-"）モデルは、その分も入力の料金にする。
 // 公式の数字の控えは docs/upstream/openai-pricing.md。Fast・Ultrafast・Flex は OpenAITiers（Codex の service_tier で選ぶ）。
 // Batch・データ所在地の上乗せは入れていない。
+// OpenAIRetired は、公式の料金のページから消えたモデル（いつ消えたか）。料金表には最後に公開された料金のまま残す。
+// 料金表は日付を持たないので、消すと過去のセッションの推定費用まで出なくなる（2026-12、メンテナーの判断）。
+// TestPricesMatchUpstream は、ここにあるモデルだけ公式の表になくてもよいとし、表に戻ってきたら知らせる。
+var OpenAIRetired = map[string]string{
+	"gpt-5":      "2026-12",
+	"gpt-5-mini": "2026-12",
+	"gpt-5-nano": "2026-12",
+	"gpt-5-pro":  "2026-12",
+}
+
 var OpenAIPrices = map[string][5]float64{
+	"gpt-6.3-astra": {8, 40, 10, 10, 0.4},
 	"gpt-6.2-astra": {8, 40, 10, 10, 0.4},
 	"gpt-6.2-sol":   {2, 10, 2.5, 2.5, 0.1},
 	"gpt-6-astra":   {10, 50, 12.5, 12.5, 1},
@@ -93,6 +104,7 @@ var OpenAIPrices = map[string][5]float64{
 
 // OpenAILongPrices は、1 回の応答の入力が OpenAILongContext を超えたときの料金（その応答の全部にかかる）。並びは OpenAIPrices と同じ。
 var OpenAILongPrices = map[string][5]float64{
+	"gpt-6.3-astra": {16, 60, 20, 20, 0.8},
 	"gpt-6.2-astra": {16, 60, 20, 20, 0.8},
 	"gpt-6.2-sol":   {4, 15, 5, 5, 0.2},
 	"gpt-6-astra":   {20, 75, 25, 25, 2},
@@ -135,6 +147,7 @@ type OpenAITier struct {
 // 標準の料金で見積もり、画面の「Data sources」で知らせる（Event.TierStd）。--prices で上書きしたモデルは、どのティアでもその料金。
 var OpenAITiers = map[string]OpenAITier{
 	TierFast: {Name: "Fast", Rates: map[string][5]float64{
+		"gpt-6.3-astra": {16, 80, 20, 20, 0.8},
 		"gpt-6.2-astra": {16, 80, 20, 20, 0.8},
 		"gpt-6.2-sol":   {4, 20, 5, 5, 0.2},
 		"gpt-6-astra":   {20, 100, 25, 25, 2},
@@ -154,6 +167,7 @@ var OpenAITiers = map[string]OpenAITier{
 		"gpt-5":         {2.5, 20, 2.5, 2.5, 0.25},
 		"gpt-5-mini":    {0.45, 3.6, 0.45, 0.45, 0.045},
 	}, Long: map[string][5]float64{
+		"gpt-6.3-astra": {32, 120, 40, 40, 1.6},
 		"gpt-6.2-astra": {32, 120, 40, 40, 1.6},
 		"gpt-6.2-sol":   {8, 30, 10, 10, 0.4},
 		"gpt-6-astra":   {40, 150, 50, 50, 4},

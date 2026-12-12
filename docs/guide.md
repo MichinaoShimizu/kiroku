@@ -381,6 +381,7 @@ Codex prices (how the history is read is in [sources.md](sources.md#codex-cli)):
 - Codex tokens are priced at OpenAI's rates for the service tier the thread was set to when the response was recorded (standard, Fast, Ultrafast or Flex; uncached input, cached input, cache writes and output), at the long-context rates for a response whose input was over 272K tokens. A switch of tier mid-session applies from that point, and session details list the responses by tier
 - This includes the Cyber models such as `gpt-6-cyber` and `gpt-5.5-cyber-preview` (history that names it `gpt-5.5-cyber` is priced the same)
 - gpt-6-sol and gpt-6-luna run at Fast by default in Codex, which costs about twice the standard rates (Ultrafast about six times)
+- Models OpenAI no longer lists (gpt-5, gpt-5-mini, gpt-5-nano and gpt-5-pro since December 2026) keep their last published price, so older sessions keep their estimate
 - GPT-6.2 Astra and GPT-6.2 Sol on Ultrafast are priced at OpenAI's list rate (6 times standard). OpenAI bills them at 3 times standard through February 28, 2027, so until then their Ultrafast estimate is twice the bill
 - GPT-5.6 Sol is priced at its current rates. Its promotional price ended on November 30, 2026, and the price table has no dates, so Sol sessions before December 2026 are also estimated at the current rates, about 25% (input) to 50% (output) above what was billed
 - A model with no published price for its tier is priced at standard rates and listed in "Data sources", so its estimate may be low
