@@ -1467,12 +1467,20 @@ func codexPatchFiles(patch string) []string {
 		return nil
 	}
 	var files []string
-	for _, line := range strings.Split(patch, "\n") {
-		line = strings.TrimSpace(line)
+	update := false // 今のファイルが Update File のもの（その中の「 」で始まる行は中身。core.PatchHeader）
+	for _, l := range strings.Split(patch, "\n") {
+		l = strings.TrimSuffix(l, "\r")
+		if !core.PatchHeader(l, update) {
+			continue
+		}
+		line := strings.TrimSpace(l)
 		for _, mk := range codexPatchMarkers {
 			if f, ok := strings.CutPrefix(line, mk); ok {
 				if f = strings.TrimSpace(f); f != "" {
 					files = append(files, f)
+				}
+				if mk != "*** Move to: " {
+					update = mk == "*** Update File: "
 				}
 			}
 		}

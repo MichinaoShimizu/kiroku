@@ -1,0 +1,1 @@
+- Codex: a line inside an `apply_patch` Update File section that only looks like a file header (an indented `*** Update File: …` in the changed text) is no longer counted as another edited file. The edited-file list and the added and removed lines now read headers the same way as Code changes and Codex itself

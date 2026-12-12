@@ -1403,3 +1403,12 @@ func TestCodexRecordModel(t *testing.T) {
 		t.Errorf("cost = %v, want %v", s.Usage.Cost, core.Round(1.06+0.21, 4))
 	}
 }
+
+// apply_patch の Update File の中で、見出しに見える字下げされた行は中身の行なので、変えたファイルに足さない
+// （core.PatchDiff・PatchLines と同じ決まり。前は other.go を、変えていないのに編集したファイルとして数えていた）。
+func TestCodexPatchFilesIgnoresHeaderLikeContext(t *testing.T) {
+	p := "*** Begin Patch\n*** Update File: docs.md\n@@\n example:\n  *** Update File: other.go\n-old\n+new\n*** Add File: x.go\n+package x\n  *** Delete File: y.go\n*** End Patch"
+	if got := codexPatchFiles(p); fmt.Sprint(got) != "[docs.md x.go y.go]" {
+		t.Errorf("codexPatchFiles = %v, want [docs.md x.go y.go]", got)
+	}
+}
