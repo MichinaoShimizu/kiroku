@@ -24,6 +24,19 @@ if [ -z "$staticcheck" ] || [ -z "$govulncheck" ]; then
 fi
 toolchain=$(go env GOVERSION) || exit 1
 
+# e2e の「今」（KIROKU_FAKE_NOW）。渡されなければ CI と同じ決まった時刻を ci.yml から読む。
+# 未来の時刻は、ほかのチェックを回す前に断る（kiroku が 1 日より先の時刻を捨て、ダミーデータの一部が消える。tools/screenshots/fakenow.py）
+if [ -n "$e2e" ]; then
+  if [ -z "${KIROKU_FAKE_NOW:-}" ]; then
+    KIROKU_FAKE_NOW=$(sed -n 's/^ *KIROKU_FAKE_NOW: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' "$ci" | head -n 1)
+  fi
+  if [ -z "$KIROKU_FAKE_NOW" ]; then
+    echo "could not read KIROKU_FAKE_NOW from $ci" >&2
+    exit 1
+  fi
+  python3 -I tools/screenshots/fakenow.py "$KIROKU_FAKE_NOW" || exit 2
+fi
+
 failed=
 step() {
   name=$1
@@ -100,30 +113,42 @@ build() {
 
 # CI の e2e ジョブと同じ流れ。CHROMIUM があればその Chromium を使う（Playwright の Chromium を取ってこられない環境向け）。
 # ダミーデータとブラウザの時計は、CI と同じ決まった時刻（KIROKU_FAKE_NOW。ci.yml から読む）を「今」にする（走らせた日付や時刻で結果が変わらないように）。
-# ほかの時刻で試すときは KIROKU_FAKE_NOW を渡す
+# ほかの時刻で試すときは KIROKU_FAKE_NOW を渡す（読むのはファイルの初めのほう）
 e2e_run() {
   if [ ! -d tools/screenshots/node_modules/playwright ]; then
     echo "Playwright is not installed: run (cd tools/screenshots && npm ci --ignore-scripts && npx playwright install chromium)"
     return 1
   fi
-  if [ -z "${KIROKU_FAKE_NOW:-}" ]; then
-    KIROKU_FAKE_NOW=$(sed -n 's/^ *KIROKU_FAKE_NOW: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' "$ci" | head -n 1)
-  fi
-  if [ -z "$KIROKU_FAKE_NOW" ]; then
-    echo "could not read KIROKU_FAKE_NOW from $ci"
-    return 1
-  fi
   export KIROKU_FAKE_NOW
   echo "KIROKU_FAKE_NOW=$KIROKU_FAKE_NOW"
   work=$(mktemp -d) || return 1
+  # 書体を CI に寄せる。CI の Ubuntu のランナーには Inter・Roboto・JetBrains Mono がなく、画面は Arial の代わりの Liberation Sans
+  # （playwright install --with-deps が入れる）と DejaVu Sans Mono で出る。手元にそれらの書体があると、文字の幅が変わって折り返しや
+  # はみ出しの確かめが CI と食い違うので、ブラウザ（node が起こす Chromium）にだけ、システムの設定にそれらを使わない設定を足した
+  # fontconfig を渡す（Linux だけに効く。Liberation Sans まで外すと DejaVu Sans になり、CI の時刻でも月のマスの数がはみ出す）
+  cat >"$work/fonts.conf" <<'FONTS'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <selectfont>
+    <rejectfont>
+      <pattern><patelt name="family"><string>Inter</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Inter Display</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Roboto</string></patelt></pattern>
+      <pattern><patelt name="family"><string>JetBrains Mono</string></patelt></pattern>
+    </rejectfont>
+  </selectfont>
+</fontconfig>
+FONTS
   sh tools/screenshots/run.sh --html "$work/kiroku.html" &&
-    node tools/screenshots/smoke.mjs "$work/kiroku.html" &&
+    FONTCONFIG_FILE="$work/fonts.conf" node tools/screenshots/smoke.mjs "$work/kiroku.html" &&
     python3 -I tools/screenshots/hostile.py "$work/hostile" &&
     TZ=UTC go run ./tools/html --no-open --sources claude --claude-root "$work/hostile/fx/projects" --week 2026-10-05 -o "$work/xss.html" &&
-    node tools/screenshots/xss.mjs "$work/xss.html" &&
+    FONTCONFIG_FILE="$work/fonts.conf" node tools/screenshots/xss.mjs "$work/xss.html" &&
     go build -o "$work/kiroku" . &&
     python3 -I tools/screenshots/gen.py "$work/gen" >/dev/null &&
-    node tools/screenshots/serve.mjs "$work/kiroku" "$work/gen"
+    FONTCONFIG_FILE="$work/fonts.conf" node tools/screenshots/serve.mjs "$work/kiroku" "$work/gen"
   rc=$?
   rm -rf "$work"
   return $rc
