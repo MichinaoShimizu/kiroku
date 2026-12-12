@@ -24,6 +24,19 @@ if [ -z "$staticcheck" ] || [ -z "$govulncheck" ]; then
 fi
 toolchain=$(go env GOVERSION) || exit 1
 
+# e2e の「今」（KIROKU_FAKE_NOW）。渡されなければ CI と同じ決まった時刻を ci.yml から読む。
+# 未来の時刻は、ほかのチェックを回す前に断る（kiroku が 1 日より先の時刻を捨て、ダミーデータの一部が消える。tools/screenshots/fakenow.py）
+if [ -n "$e2e" ]; then
+  if [ -z "${KIROKU_FAKE_NOW:-}" ]; then
+    KIROKU_FAKE_NOW=$(sed -n 's/^ *KIROKU_FAKE_NOW: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' "$ci" | head -n 1)
+  fi
+  if [ -z "$KIROKU_FAKE_NOW" ]; then
+    echo "could not read KIROKU_FAKE_NOW from $ci" >&2
+    exit 1
+  fi
+  python3 -I tools/screenshots/fakenow.py "$KIROKU_FAKE_NOW" || exit 2
+fi
+
 failed=
 step() {
   name=$1
@@ -90,17 +103,10 @@ build() {
 
 # CI の e2e ジョブと同じ流れ。CHROMIUM があればその Chromium を使う（Playwright の Chromium を取ってこられない環境向け）。
 # ダミーデータとブラウザの時計は、CI と同じ決まった時刻（KIROKU_FAKE_NOW。ci.yml から読む）を「今」にする（走らせた日付や時刻で結果が変わらないように）。
-# ほかの時刻で試すときは KIROKU_FAKE_NOW を渡す
+# ほかの時刻で試すときは KIROKU_FAKE_NOW を渡す（読むのはファイルの初めのほう）
 e2e_run() {
   if [ ! -d tools/screenshots/node_modules/playwright ]; then
     echo "Playwright is not installed: run (cd tools/screenshots && npm ci --ignore-scripts && npx playwright install chromium)"
-    return 1
-  fi
-  if [ -z "${KIROKU_FAKE_NOW:-}" ]; then
-    KIROKU_FAKE_NOW=$(sed -n 's/^ *KIROKU_FAKE_NOW: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' "$ci" | head -n 1)
-  fi
-  if [ -z "$KIROKU_FAKE_NOW" ]; then
-    echo "could not read KIROKU_FAKE_NOW from $ci"
     return 1
   fi
   export KIROKU_FAKE_NOW

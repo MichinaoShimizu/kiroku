@@ -3,7 +3,8 @@
 #   sh tools/screenshots/run.sh
 #   sh tools/screenshots/run.sh --html <出力先.html>   # ダミーデータの HTML だけを作る（git のリポジトリは一時ディレクトリごと消えるので、コミットのリンクは開けない）
 # 必要なもの: Go、Python 3、git、Node.js と Playwright（このディレクトリで npm ci --ignore-scripts。版は package.json で固定）
-# KIROKU_FAKE_NOW（例: 2026-10-14T15:00:00+09:00）を渡すと、今ではなくその時刻を「今」としてダミーデータを作る（e2e は決まった時刻で回す）
+# KIROKU_FAKE_NOW（例: 2026-10-14T15:00:00+09:00）を渡すと、今ではなくその時刻を「今」としてダミーデータを作る（e2e は決まった時刻で回す）。
+# 今より先の時刻は断る（kiroku が 1 日より先の時刻を捨て、ダミーデータの一部が消えるため。fakenow.py）
 # KIROKU_REPO（例: github.com/your-org/kiroku）を渡すと、画面のいちばん下のリンク（GitHub・その版のリリース）をそのリポジトリに向ける
 # （社内のサーバにデモを置くとき。形は HOST/OWNER/REPO）
 set -eu
@@ -18,6 +19,10 @@ if [ -n "${KIROKU_REPO:-}" ]; then
     exit 1
   fi
   ldflags="-X github.com/MichinaoShimizu/kiroku/internal/cli.releaseRepo=$KIROKU_REPO"
+fi
+# 未来の時刻・時差のない時刻は、作り始める前に断る（わけは fakenow.py）
+if [ -n "${KIROKU_FAKE_NOW:-}" ]; then
+  python3 -I "$here/fakenow.py" "$KIROKU_FAKE_NOW"
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

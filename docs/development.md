@@ -263,7 +263,7 @@ node tools/screenshots/smoke.mjs /tmp/kiroku.html   # prints ok or FAIL for each
 
 `sh tools/check.sh --e2e` runs this and the XSS check as the `e2e` job does. `smoke.mjs` and `xss.mjs` honor `CHROMIUM` like `capture.mjs`.
 
-The dummy data is made relative to "now", so the e2e pins it: CI's `e2e` job sets `KIROKU_FAKE_NOW` (an ISO 8601 time with an offset, such as `2026-10-14T15:00:00+09:00`), `gen.py` and `mkgit.py` use it as "now", and `smoke.mjs` starts the browser's clock at the same time. `tools/check.sh --e2e` reads the value from `ci.yml`; pass `KIROKU_FAKE_NOW` yourself to try another time. Without it, the commands above use the current time.
+The dummy data is made relative to "now", so the e2e pins it: CI's `e2e` job sets `KIROKU_FAKE_NOW` (an ISO 8601 time with an offset, such as `2026-10-14T15:00:00+09:00`), `gen.py` and `mkgit.py` use it as "now", and `smoke.mjs` starts the browser's clock at the same time. `tools/check.sh --e2e` reads the value from `ci.yml`; pass `KIROKU_FAKE_NOW` yourself to try another time. Without it, the commands above use the current time. `run.sh` and `check.sh --e2e` refuse a time later than the real clock, or one without a UTC offset (`tools/screenshots/fakenow.py`): kiroku drops timestamps more than a day ahead of the real clock as implausible, so part of the dummy data would silently go missing and dozens of checks would fail like product bugs.
 
 This only checks that things work. Clarity and wording are checked with the scenarios in [usability.md](usability.md).
 
