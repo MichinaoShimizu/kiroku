@@ -79,21 +79,28 @@ Fixed in #609:
 ### Open items
 Resolved from 2026-12-10: A F5 (`?key=` warning, #609); E F5 guardian model (#609); `PatchLines` header rule (#609); smoke.mjs at today's date (the cost tile, #609); G-10 (#609); GoReleaser 2.20.6 (#609); I-3 (e2e is a required check).
 
+The maintainer asked for every open item to be fixed (2026-12-12). Fixed in #609 after the first pass:
+- I-1: `release.yml` runs `tools/on-main.sh` before anything is built and refuses a tag whose commit is not on main (`tools/ci-guards_test.sh`); shellcheck moved into the required `release-dry-run` job
+- A F2: Copy as Markdown puts each prompt and reply in a fence longer than any backtick run in it, so a forged `## AI` line or HTML stays text (SECURITY.md, guide)
+- A S1: a Codex fork with no marker buffers at most what can still be a copy (lines more than the copy window after the first are streamed; hard cap 20,000 lines). A S2: the cache folder is opened as an `os.Root` and checked against `Lstat` (`core.OpenDirNoLink`); chmod, writes, renames and removals go through it, also for the serve key and archive folders
+- Hidden sessions drop `LimitCredit` too, and an ordinary hit and a credit hit within 60 s stay two hits
+- C4: the guide says Claude Code's prepaid balance is クレジット残高, a different thing from Kiro credits
+- B: PR cards in two columns from 700 to 1279 px; a coin icon for credit hits; view, mode and period changes push a browser history entry (`#view=…&mode=…&d=…`, restored on Back and on load); the unit-cost average label moves off the current value; search boxes reach the window bottom with a scroll cue, and project chips show sessions · commits; bands too thin to label are listed under the Sankey
+- G: ←/→ keeps the week when the next session overlaps it; smoke.mjs waits on conditions (5 negative checks keep `pause()`; smoke about 118 → 70 s); `check.sh --e2e` uses CI's fonts (rejects Inter, Inter Display, Roboto and JetBrains Mono; Liberation Sans stays, as on the runner); a Monday-morning run passes; `run.sh` and `check.sh` refuse a future `KIROKU_FAKE_NOW`; tests for the Codex edit calls, the SQLite v1 table, `crewEchoRow`, `codexFile.own` and the cache write errors
+- E: Codex guardian usage from `raw_response_completed` is counted at `guardian.model`, once per `response_id` (a pooled reviewer's own rollout wins); a Kiro Crew session handed to a KAS session without credits keeps its credits; a Claude Code `user` line written twice with the same `uuid` is one prompt; `tools/upstream` writes the rows it could fetch and keeps the previous values for failed lookups
+- Go 1.27.5
+
 Still open:
-- I-1: the `secure-tags` ruleset has no `creation` rule, so anyone with write access could tag a commit off main and get a release with provenance. Fix: a `creation` rule, or `release.yml` failing unless the tag is on main. A Settings change; decides: maintainer
-- A F2: Copy as Markdown copies prompt and reply text raw, so history text such as `## AI · 10:00` makes a turn that looks real. Either record in SECURITY.md that it is a raw transcript outside the prompt rules, or neutralise line-start headings and fence each body. Decides: maintainer
-- A S1: a large Codex fork with no marker is held whole in memory while loading (`/edits` already limits it). A S2: in a shared `KIROKU_CACHE_DIR` without a sticky bit, the `kiroku` folder could be swapped for a link between the check and the write (worst case: an unreadable 0600 file in another user's folder). Check both with a reproduction. Due: next security run
-- C4: Claude's prepaid balance is called クレジット in Japanese while other credits are credits; write it in the guide as an exception or use one word. Decides: maintainer
-- B: L6 (PR page cards half empty at 1000 px), L7 (view switches add no browser history entry), credit hits use the hourglass icon of a limit that resets, chart labels that overlap, the search box height, five thin Sankey bands with no label at 1440. Decides: maintainer
-- E: E3, E4, E6 from this run, and E2 (Kiro Crew on main after 0.15.0); counting guardian usage under the guardian model; KAS `usage_summary`; Kiro CLI compaction records; Claude Code 2.1.339 duplicated prompt. Due: next data run
-- G (carried): about 40 `pause()` waits in smoke.mjs; CI's fonts (run e2e locally with a fontconfig that rejects Inter and JetBrains Mono); the ←/→ week round trip and a Monday-morning smoke run; refusing a future `KIROKU_FAKE_NOW`; untested branches G listed; `LimitCredit` kept on hidden sessions. Due: next code run
-- Go 1.27.5 is out; move before Go 1.28. Due: next supply run
+- I-1 (part): the `secure-tags` ruleset still has no `creation` rule. `release.yml` now refuses an off-main tag, but anyone with write access can still create one. A Settings change; decides: maintainer
+- E6: Codex 0.177's audio eviction writes a `compacted` line of the same shape as a token-budget compaction (Codex itself reports it as one), so it is counted; documented in sources.md as a known case. Revisit if Codex marks it. Due: next data run
+- E: E3 Kiro compaction records (no public layout); KAS `usage_summary`; a pooled guardian reviewer whose rollout isn't linked to the parent could be counted twice. Due: next data run
+- smoke.mjs at today's date with Inter installed: one layout check fails with local fonts and passes with CI's fonts (both before and after this PR); the fontconfig in `check.sh --e2e` makes local runs match CI. Due: next ux run
 - Carried unchanged: E5 Claude Code resumed cost-state, E7 known approximations, the reports grader items, the Go-side native metric labels
 
 ### Loop
 | Run | Findings (certain) | Fixed | Median days to fix | Open items | Overdue | Previous items resolved |
 |---|---|---|---|---|---|---|
-| 2026-12-12 full | 30 (+2 gate failures) | 30 (+2) | 0 (same day; PR open) | 9 groups | 0 | 7 of 10 groups (+ I-3) |
+| 2026-12-12 full | 30 (+2 gate failures; +25 open items fixed on request) | 30 (+2, +25) | 0 (same day) | 4 groups | 0 | 7 of 10 groups (+ I-3), then all but I-1's Settings part |
 | 2026-12-10 full | 47 (+14 in /pre-pr) | 47 (+14) | 0 (same day; PR open) | 10 groups | 0 | 5 of 8 |
 | 2026-11-25 full (check, then fixed) | 56 (+25 in /pre-pr) | 56 (+25) | 0 (same day; PR open) | 4 groups | 0 (Sol price due 12-01) | 2 of 14 (+1 partly) |
 
@@ -101,7 +108,7 @@ Still open:
 - C (10) and D (7) still find the most, mostly wording that drifted between the view, the docs and Japanese; run C on every PR that changes view text
 - Timing checks broke under load twice: run the gates once with the aspect agents running, as here, and fix any check that waits on time
 - data: OpenAI's pricing page now carries promotions and drops models; watch the weekly Prices run for both
-- The decisions above (I-1, F2, C4, B) are waiting on the maintainer, not on a run
+- I-1's ruleset `creation` rule is the only open item waiting on the maintainer
 
 ## 2026-12-10 — full at 94b59e9 (v5.3.0 + 16 commits)
 
