@@ -279,13 +279,8 @@ func openDiskCache(dir string, gap int, prices string, keep map[string]bool, log
 	return d
 }
 
-// read はファイルを塊ごとに読み、Source ごとの結果にする。読めない塊・形の合わない Unit は捨てる（読み直す）。
-// 終わりの印まで読めなかったファイルは使わない。
-func (d *diskCache) read() (map[string]*sourceCache, map[string]map[string][]byte, error) {
-	return d.readFile(d.path)
-}
-
-// readFile は read と同じことを path から読む（前の場所の serve-cache も読むため）。
+// readFile はファイルを塊ごとに読み、Source ごとの結果にする。読めない塊・形の合わない Unit は捨てる（読み直す）。
+// 終わりの印まで読めなかったファイルは使わない。前の場所の serve-cache も読むので、場所を受け取る。
 // シンボリックリンクはたどらず、unix ではほかの人が開ける・ほかの人のファイルは使わない。
 func (d *diskCache) readFile(path string) (map[string]*sourceCache, map[string]map[string][]byte, error) {
 	f, err := core.OpenRegularNoLink(path)
@@ -533,13 +528,6 @@ func (d *diskCache) save(snap func() (*diskFile, error)) {
 			d.mu.Unlock()
 		}
 	}()
-}
-
-// wait は、裏で書いているものが終わるのを待つ（テスト用）。
-func (d *diskCache) wait() {
-	if d != nil {
-		d.wg.Wait()
-	}
 }
 
 // write はファイルを置きかえる（同じフォルダに書いてから名前を変えるので、途中で止まっても前のものが残る）。

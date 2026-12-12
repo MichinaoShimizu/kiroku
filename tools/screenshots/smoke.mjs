@@ -406,6 +406,10 @@ async function run(env) {
       check("どの種類の見直す候補にも、見えている印が付く", await p.evaluate(() => { const R = document.querySelector("#review").cloneNode(true); R.querySelectorAll(".fmark").forEach(x => x.remove());
         document.body.append(R); try { const ks = ["limits", "fix", "friction", "longctx", "modelfit", "heavy", "repeats"]; placeFlags(R, ks.map(k => ({k, ids: []})));
           return ks.every(k => [...R.querySelectorAll(`.fmark[data-goto="${GOTO[k] || k}"]`)].some(m => !m.closest("[hidden]"))); } finally { R.remove(); } }));
+      // 関係する指標に置く印（長い会話 → 重いセッション）が 1 つだけなら、印の名前は開くダイアログの見出しと同じ、その候補自身の名前
+      check("印が 1 つだけの候補は、印の名前もその候補の名前（開くダイアログの見出しと同じ）", await p.evaluate(() => { const R = document.querySelector("#review").cloneNode(true); R.querySelectorAll(".fmark").forEach(x => x.remove());
+        document.body.append(R); try { placeFlags(R, [{k: "longctx", ids: []}]); const m = R.querySelector('.fmark[data-goto="heavy"]');
+          return !!m && m.getAttribute("aria-label") === t("Worth a look: {name}", {name: H().longctx.n}); } finally { R.remove(); } }));
       check("エージェント別の表に、エージェントごとの行がある（費用とクレジットを混ぜない）", await p.evaluate(() => document.querySelectorAll("#review .iagt tbody tr").length >= 2));
       check("サマリーにエージェントの切り替えはない（いつもすべてのエージェント）", await p.evaluate(() => !document.querySelector("#review [data-ag]")));
       { // 投入の量（推定費用・Kiro credits・トークン）は、どのエージェントの分もまとめ、棒はエージェントの色で積み上げる。色の凡例に名前を添える
@@ -939,8 +943,9 @@ async function run(env) {
   // カレンダーの印は「Hit the usage limit」と言わず、セッションの数字は括弧を重ねず、サマリーと Worth a look は、ふつうの上限も同じ「·」の形で並べる
   await step("クレジットが尽きた上限", async () => {
     await p.goto(url); await loaded(p);
-    const h = await p.evaluate(() => { const {ws, we} = period(), s = DATA.find(s => (s.limits || []).filter(t => t >= ws && t < we).length && DATA.some(o => o !== s && (o.limits || []).some(t => t >= ws && t < we))) || DATA.find(s => (s.limits || []).some(t => t >= ws && t < we));
-      if (!s) return null; const at = s.limits.find(t => t >= ws && t < we); s.limitCredit = [at]; render(); return {id: s.id, at, all: DATA.reduce((n, o) => n + (o.limits || []).filter(t => t >= ws && t < we).length, 0)}; });
+    // 期間でいちばん新しい上限をクレジットが尽きたものにする（サマリーと Worth a look は新しい 3 つだけを出すので、古いものだと隠れて確かめられない）
+    const h = await p.evaluate(() => { const {ws, we} = period(), L = DATA.flatMap(s => (s.limits || []).filter(t => t >= ws && t < we).map(t => ({s, t}))).sort((a, b) => a.t - b.t);
+      if (!L.length) return null; const {s, t: at} = L[L.length - 1]; s.limitCredit = [at]; render(); return {id: s.id, at, all: L.length}; });
     if (!h){ console.log("  skip この期間に上限がない"); return; }
     await pause();
     const m = await p.evaluate(h => { const b = [...document.querySelectorAll("#tl .lim")].find(x => x.dataset.id === h.id && +x.dataset.t === h.at); return b ? [b.title, b.getAttribute("aria-label")] : null; }, h);

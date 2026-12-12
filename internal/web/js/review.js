@@ -275,7 +275,9 @@ function placeFlags(R, F){ // 基準を超えた指標の名前の横に、小�
     // モデルの選び方（GOTO の models）は、投入のパネルのモデル別のドーナツか、内訳の「どこに使ったか」の見出しに
     const vis = h => !h.closest("[hidden]"), hs = [...R.querySelectorAll(`.insight .hb[data-help="${id}"], .panel .hb[data-help="${id}"]`)], fs = [...R.querySelectorAll(`.insight [data-flag="${id}"]`)];
     const hb = hs.find(vis) || hs[0] || fs.find(vis) || fs[0]; if (!hb) return; // パネルの切り替えで隠れた選択肢の「?」より、見えているものに
-    hb.insertAdjacentHTML("beforebegin", `<button class="fmark" data-goto="${id}" aria-haspopup="dialog" aria-label="${esc(t("Worth a look: {name}", {name: H()[id].n}))}" title="${esc(t("Crossed a threshold. Click to see why."))}">${ico("flag", "fdot")}</button>`);
+    // 名前は、開くダイアログの見出しと同じ（openWorth の hk: 印が 1 つだけならその候補自身の名前。長い会話の印に「重いセッション」と名乗らない）
+    const one = F.filter(f => (GOTO[f.k] || f.k) === id), nm = (one.length === 1 && H()[one[0].k] ? H()[one[0].k] : H()[id]).n;
+    hb.insertAdjacentHTML("beforebegin", `<button class="fmark" data-goto="${id}" aria-haspopup="dialog" aria-label="${esc(t("Worth a look: {name}", {name: nm}))}" title="${esc(t("Crossed a threshold. Click to see why."))}">${ico("flag", "fdot")}</button>`);
     // 閉じた折りたたみの中の印は、見出しにも出す（開かずに、中に印があるとわかるように）。折りたたみが重なっていれば（③ からのパネルの中の「もっと見る」）、どれの見出しにも
     for (let dt = hb.closest("details"); dt; dt = dt.parentElement.closest("details")){ const sm = dt.querySelector(":scope > summary");
       if (sm && !sm.contains(hb) && !sm.querySelector(".fdot")) sm.insertAdjacentHTML("beforeend", `<span title="${esc(t("A metric crossed a threshold"))}">${ico("flag", "fdot")}</span>`); }

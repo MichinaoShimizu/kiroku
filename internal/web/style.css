@@ -95,7 +95,7 @@ kbd{font:var(--fs-xs)/1 var(--mono);padding:3px 5px;border-radius:5px;border:1px
 .kpi .v small{font-size:var(--fs-xs);font-weight:500;color:var(--ink-2);margin-left:2px}
 .kpi .k>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
  /* 前の期間との増減。良し悪しの色は付けない */
-.kpi .v small.ovr{color:var(--amber-ink)} /* 片方だけ前の期間を超えたときの添え書き（警告ではなく、目を留める色） */
+.kpi .v small.ovr{color:var(--amber-ink);white-space:nowrap} /* 片方だけ前の期間を超えたときの添え書き（警告ではなく、目を留める色） */
  /* いちばん大事な数（トークン・目安コスト・月末の推定・クレジット） */
 
 button.kpi{text-align:left;transition:background .15s var(--ease)} /* 押すと内訳（metric.js） */
@@ -1370,6 +1370,8 @@ body.open .drawer.flowfull{width:100vw;height:100dvh;max-height:none;border-radi
 /* 投入のパネル：値の右に、モデルごとの割合（insModelMix）。入らない幅では値の下へ回る */
 .ithd.hasm{flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;column-gap:16px;align-self:stretch}
 .ithl{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 200px}
+/* 値の段（今までの値と推定）が 1 行に入る幅は保つ。入らなければモデルの割合のほうが下へ回る（$10 を超える値で、推定だけが次の行に落ちていた） */
+.ithd.hasm>.ithl{flex:1 1 auto;min-width:min(100%,max-content)}
 .imods{flex:none;display:flex;flex-direction:column;gap:4px;max-width:100%}
 .imh{font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
 .imb{display:flex;align-items:center;gap:10px}.imb svg.idn{width:64px;height:64px;flex:none}
