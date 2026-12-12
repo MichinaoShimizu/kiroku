@@ -172,6 +172,12 @@ func repoOf(ctx context.Context, p string) (tc [2]string, sure bool) {
 // RepoTimeout は 1 つのリポジトリを読む時間の上限。リポジトリごとに数える（大きなリポジトリが 1 つあっても、ほかは読める）。
 var RepoTimeout = 30 * time.Second
 
+// repoContext は、1 つのリポジトリを読む（または調べる）あいだの context を作る。上限は RepoTimeout。
+// テストは差しかえて、時間ではなく「git が止まった」ことで時間切れを起こす（遅い CI のランナーでも結果が変わらないように）
+var repoContext = func() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), RepoTimeout)
+}
+
 // Cache は、前回読んだリポジトリの結果を覚えておき、変わっていないリポジトリを読み直さない（kiroku serve 用）。
 // ref の位置・reflog・user.email・origin・セッションから決まる範囲が同じなら、コミットも push も同じ。
 type Cache struct {
@@ -277,7 +283,7 @@ func (c *Cache) Collect(data []*core.Session) (commits []Commit, pushes []Push, 
 		if st, err := os.Stat(p); err == nil { // 調べる前の更新時刻（調べている間に変われば、次の読み直しで調べ直す）
 			mt = st.ModTime()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), RepoTimeout)
+		ctx, cancel := repoContext()
 		tc, ok := repoOf(ctx, p)
 		got[i], sure[i] = topCache{tc: tc, at: now, mtime: mt}, ok
 		cancel()
@@ -368,7 +374,7 @@ func (c *Cache) Collect(data []*core.Session) (commits []Commit, pushes []Push, 
 // read は 1 つのリポジトリを読む。印（key）が前回と同じなら、前回の結果をそのまま使う。
 // 時間切れなら、途中までの結果は使わずに前回の結果を返す（ok は false）。
 func (c *Cache) read(common string, r *repo) (rc repoCache, ok bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), RepoTimeout)
+	ctx, cancel := repoContext()
 	defer cancel()
 	prev := c.repos[common]
 	key := repoKey(ctx, common, r)
