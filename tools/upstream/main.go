@@ -4,8 +4,9 @@
 // Dependabot が追わない、ワークフローで版を固定した道具（staticcheck・govulncheck・syft・GoReleaser）と、go.mod の toolchain 行で
 // 固定した Go も、固定した版と最新の版を並べて書く（新しい版が出れば同じ issue で知らせる。上げるのは手で）。
 //
-// 取ってくるものはネットワークからの信用できない文字なので、版の形（数字と点、決まった長さ）だけを受け取り、
-// それ以外は書かずに失敗する（形が変わったら、ワークフローの失敗として知らせる）。
+// 取ってくるものはネットワークからの信用できない文字なので、版の形（数字と点、決まった長さ）だけを受け取る。
+// 取れなかった行（ネットワークの失敗、形が変わったもの）は、前に書いた控えの値をそのまま残し、取れた行だけを新しくして書く。
+// そのうえで取れなかったものを標準エラーに書いて失敗する（ワークフローの失敗として知らせ、取れた行の新しい版は issue に書く）。
 package main
 
 import (
@@ -231,50 +232,87 @@ func main() {
 		{"Kiro IDE", "kiro.dev/changelog (IDE entries)", kiro("ide")},
 		{"Kiro Crew", "GitHub kirodotdev/kirocrew (latest release)", githubLatest("kirodotdev/kirocrew")},
 	}
+	prev, _ := os.ReadFile(out) // なければ、取れなかった行は「?」
+	text, failed := build(client, agents, tools(), os.ReadFile, string(prev))
+	if err := os.WriteFile(out, []byte(text), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Print(text)
+	if len(failed) > 0 {
+		fmt.Fprintf(os.Stderr, "\n%d lookup(s) failed; their previous values in %s were kept:\n", len(failed), out)
+		for _, f := range failed {
+			fmt.Fprintln(os.Stderr, "  "+f)
+		}
+		os.Exit(1)
+	}
+}
+
+// build は docs/upstream/agents.md の文。取れなかった行は、prev（前に書いた控え）の同じ行の値を残し（なければ「?」）、
+// 取れなかったもの（名前と理由）を failed に返す。readFile は、道具の版を固定したファイルを読む。
+func build(c *http.Client, agents []agent, ts []tool, readFile func(string) ([]byte, error), prev string) (text string, failed []string) {
 	var b strings.Builder
 	b.WriteString("# Latest versions of the agents kiroku reads\n\n")
 	b.WriteString("Written by `go run ./tools/upstream`; the weekly Upstream workflow opens an issue when this file changes.\n")
 	b.WriteString("A new version is a reason to check that kiroku still reads its history (`/source-audit`), not proof that anything broke.\n\n")
 	b.WriteString("| Agent | Latest | Source |\n|---|---|---|\n")
 	for _, a := range agents {
-		v, err := a.fetch(client)
+		v, err := a.fetch(c)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", a.name, err)
-			os.Exit(1)
+			failed = append(failed, fmt.Sprintf("%s: %v", a.name, err))
+			v = prevCell(prev, a.name, 3, 1)
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", a.name, v, a.source)
 	}
-	ts := tools()
 	pinned := make([][]string, len(ts))
 	latest := make([]string, len(ts))
 	for i, t := range ts {
 		var texts []string
+		var err error
 		for _, f := range t.pinFiles() {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
+			var raw []byte
+			if raw, err = readFile(f); err != nil {
+				break
 			}
-			texts = append(texts, string(b))
+			texts = append(texts, string(raw))
 		}
-		p, err := pinnedVersions(t, texts)
+		if err == nil {
+			pinned[i], err = pinnedVersions(t, texts)
+		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			failed = append(failed, fmt.Sprintf("%s pinned: %v", t.name, err))
+			pinned[i] = []string{prevCell(prev, t.name, 4, 1)}
 		}
-		v, err := t.fetch(client)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", t.name, err)
-			os.Exit(1)
+		if latest[i], err = t.fetch(c); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", t.name, err))
+			latest[i] = prevCell(prev, t.name, 4, 2)
 		}
-		pinned[i], latest[i] = p, v
 	}
 	b.WriteString(toolsTable(ts, pinned, latest))
-	if err := os.WriteFile(out, []byte(b.String()), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	return b.String(), failed
+}
+
+// prevVersions は、控えから残す値の形（版を「, 」でつないだもの）。控えもリポジトリのファイルなので、表を壊す文字は残さない。
+var prevVersions = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,6}){1,2}(, [0-9]{1,4}(\.[0-9]{1,6}){1,2})*$`)
+
+// prevCell は、前に書いた控え prev の表のうち、列が ncols 個で最初の列が name の行の、col 番目の列の値。
+// 見つからない・版の形でなければ「?」。
+func prevCell(prev, name string, ncols, col int) string {
+	for _, line := range strings.Split(prev, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") {
+			continue
+		}
+		cells := strings.Split(line[1:len(line)-1], "|")
+		if len(cells) != ncols || strings.TrimSpace(cells[0]) != name {
+			continue
+		}
+		if v := strings.TrimSpace(cells[col]); prevVersions.MatchString(v) {
+			return v
+		}
+		return "?"
 	}
-	fmt.Print(b.String())
+	return "?"
 }
 
 // get は https の URL を読む（2 MiB まで）。
