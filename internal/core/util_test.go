@@ -56,3 +56,29 @@ func TestReadUsageNegative(t *testing.T) {
 		t.Fatal("Count")
 	}
 }
+
+// 確かめたあと、権限を変える前にフォルダがシンボリックリンクに入れかえられても、リンクの先の権限は変えない
+// （分け合うフォルダの下で、ほかの人が入れかえられる場合）。
+func TestPrivateDirSwappedForLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows doesn't use these permission bits")
+	}
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	os.Mkdir(target, 0o755)
+	os.Chmod(target, 0o755)
+	dir := filepath.Join(root, "dir")
+	os.Mkdir(dir, 0o755)
+	os.Chmod(dir, 0o755)
+	privateDirSwap = func(d string) {
+		os.Rename(d, d+".old")
+		if err := os.Symlink(target, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { privateDirSwap = nil })
+	PrivateDir(dir)
+	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o755 {
+		t.Fatalf("swapped-in link target = %v, want unchanged 0755", fi.Mode().Perm())
+	}
+}

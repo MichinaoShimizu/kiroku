@@ -59,26 +59,29 @@ func EditLines(name string, args any) (added, removed float64) {
 
 // PatchLines は、apply_patch のパッチ（*** Begin Patch 形式）から、ファイルごとの追加・削除の行数を数える（Codex）。
 // 追加するファイル（*** Add File）は + の行がそのまま中身。移すファイル（*** Move to）は、移した先の名前で数える。
+// 見出しの読み方は PatchDiff と同じ（PatchHeader）。
 func PatchLines(patch string) map[string][2]float64 {
 	out := map[string][2]float64{}
-	cur := ""
+	cur, update := "", false
 	for _, l := range strings.Split(patch, "\n") {
 		l = strings.TrimSuffix(l, "\r")
 		h := strings.TrimSpace(l) // 見出しの行は、シェルのヒアドキュメントの中で字下げされていることがある
+		header := PatchHeader(l, update)
 		switch {
-		case strings.HasPrefix(h, "*** Add File: "), strings.HasPrefix(h, "*** Update File: "), strings.HasPrefix(h, "*** Delete File: "):
+		case header && (strings.HasPrefix(h, "*** Add File: ") || strings.HasPrefix(h, "*** Update File: ") || strings.HasPrefix(h, "*** Delete File: ")):
 			cur = strings.TrimSpace(h[strings.Index(h, ": ")+2:])
+			update = strings.HasPrefix(h, "*** Update File: ")
 			if _, ok := out[cur]; !ok {
 				out[cur] = [2]float64{}
 			}
-		case strings.HasPrefix(h, "*** Move to: "):
+		case header && strings.HasPrefix(h, "*** Move to: "):
 			to := strings.TrimSpace(strings.TrimPrefix(h, "*** Move to: "))
 			if cur != "" && to != "" {
 				out[to] = out[cur]
 				delete(out, cur)
 				cur = to
 			}
-		case strings.HasPrefix(h, "***"), strings.HasPrefix(l, "@@"):
+		case header && strings.HasPrefix(h, "***"), strings.HasPrefix(l, "@@"):
 		case cur != "" && strings.HasPrefix(l, "+"):
 			x := out[cur]
 			x[0]++

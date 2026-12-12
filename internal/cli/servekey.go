@@ -133,6 +133,17 @@ func oldKeyCookie(addr string) string {
 // それを消した URL へ移る。GET / とマニフェスト（keyless）だけは鍵なしで通す。そこで返すのは履歴を入れていない画面の骨組みか
 // 読み込み中の画面で、画面が localStorage の鍵を付けて data.json を読む（ブックマークなどの移動ではヘッダーを付けられないため）。
 // lang は --lang（"" ならブラウザーの言語）。中継のページと鍵のない案内の言語を、画面と同じ順で決めるのに使う。
+// oldKeyWarn は、合っている ?key= が来たことをターミナルに 1 度だけ出すため。
+var oldKeyWarn sync.Once
+
+// keyFileHint は、鍵のファイルの場所（わからなければ名前と、設定の場所という言い方）。
+func keyFileHint() string {
+	if d, err := configDir(); err == nil {
+		return filepath.Join(d, keyFile)
+	}
+	return keyFile + " in kiroku's settings folder"
+}
+
 func requireKey(addr, key, lang string, next http.Handler) http.Handler {
 	if !web.ValidLang(lang) {
 		lang = ""
@@ -147,6 +158,14 @@ func requireKey(addr, key, lang string, next http.Handler) http.Handler {
 		get := r.Method == http.MethodGet || r.Method == http.MethodHead
 		q := r.URL.Query()
 		if q.Has("key") { // 以前の版の ?key=<鍵>。鍵が合っていても使わない（kiroku serve で開き直してもらう）
+			// 鍵が合っていれば、その鍵はブラウザーの履歴に残っている。ページでも言うが、ページを開かずに済むこと（先読みなど）も
+			// あるので、ターミナルにも 1 度だけ、鍵の変え方を出す（鍵は変えない: 開いているほかのタブが使えなくなるので、変えるかは人が決める）
+			if match(q.Get("key")) {
+				oldKeyWarn.Do(func() {
+					fmt.Fprintf(logw, "%s a browser opened kiroku with the key in the address (?key=, from kiroku before 1.0). The key may be in that browser's history: to change it, stop kiroku serve, delete %s and start it again\n",
+						styleFor(logw).warn("!"), termMsg(keyFileHint()))
+				})
+			}
 			lockedPage403(w, r, lang, oldKeyPage, oldKeyPageJA)
 			return
 		}

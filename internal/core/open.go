@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"runtime"
 )
 
 // ErrNotRegular は、ふつうのファイルでない（名前つきパイプ・デバイス・フォルダなど）ので開かなかったこと。
@@ -64,4 +65,29 @@ func OpenRegularNoLink(path string) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+// OpenDirNoLink は、フォルダ dir を os.Root として開く。dir がシンボリックリンクなら ErrLink。
+// 開いたものと、開いたあとの dir の Lstat が同じフォルダかを確かめるので、調べてから開くまでの間にリンクに置きかえられても
+// リンクの先は開かない。返した Root の中で読み書き・権限の変更をすれば、そのあと dir が入れかえられても、確かめたフォルダにだけ働く。
+// fi は開いたフォルダのもの（持ち主や権限を確かめるため）。
+func OpenDirNoLink(dir string) (r *os.Root, fi os.FileInfo, err error) {
+	r, err = os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err = r.Stat(".")
+	if err == nil {
+		var lst os.FileInfo
+		lst, err = os.Lstat(dir)
+		// Windows では入れかえを確かめない（シンボリックリンクを作るには権限が要る）
+		if err == nil && (lst.Mode()&os.ModeSymlink != 0 || !fi.IsDir() || runtime.GOOS != "windows" && !os.SameFile(lst, fi)) {
+			err = &fs.PathError{Op: "open", Path: dir, Err: ErrLink}
+		}
+	}
+	if err != nil {
+		r.Close()
+		return nil, nil, err
+	}
+	return r, fi, nil
 }

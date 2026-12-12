@@ -310,3 +310,22 @@ func requestCost(model string, u Tokens) (float64, bool) {
 	c, ok, _ := EventCostTier(Event{Model: model, U: u, Req: true})
 	return c, ok
 }
+
+// 公式のページから消えたモデル（OpenAIRetired）は、最後に公開された料金のまま。昔の gpt-5 の Codex のセッション
+// （先頭一致で gpt-5 に当たる gpt-5-codex も）の推定費用が消えないように。新しい gpt-6.3-astra には料金がある
+func TestRetiredOpenAIModelsKeepPrices(t *testing.T) {
+	for _, m := range []string{"gpt-5", "gpt-5-codex", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro"} {
+		if _, ok := PriceOf(m); !ok {
+			t.Errorf("PriceOf(%q): no price", m)
+		}
+	}
+	if p, ok := PriceOf("gpt-5-codex"); !ok || p.Rates != OpenAIPrices["gpt-5"] {
+		t.Errorf("gpt-5-codex = %+v, want the gpt-5 price", p)
+	}
+	if p, ok := PriceOf("gpt-6.3-astra"); !ok || p.Rates != [5]float64{8, 40, 10, 10, 0.4} || p.Long == nil {
+		t.Errorf("gpt-6.3-astra = %+v", p)
+	}
+	if p, ok := PriceOfTier("gpt-6.3-astra", TierFast); !ok || p.StdRates || p.Rates != [5]float64{16, 80, 20, 20, 0.8} {
+		t.Errorf("gpt-6.3-astra Fast = %+v", p)
+	}
+}

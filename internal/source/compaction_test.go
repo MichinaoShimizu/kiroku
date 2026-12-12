@@ -160,3 +160,23 @@ func TestQStoreCompaction(t *testing.T) {
 		}
 	}
 }
+
+// Codex 0.177 から、録音の音声が予算を超えると音声を外す（compact_audio.rs）。replace_compacted_history で compacted の行を書き
+// （message は空、replacement_history は残した履歴、compaction_response_id はない）、ContextCompaction の項目も出す。
+// トークン予算のコンパクションと見分けられず、Codex 自身もコンパクションとして出すので、1 回と数える（docs/sources.md の既知の場合）。
+func TestCodexAudioBudgetCompaction(t *testing.T) {
+	home := t.TempDir()
+	writeCodex(t, home, "thr-aud",
+		`{"timestamp":"2026-10-06T00:00:00.000Z","type":"session_meta","payload":{"id":"thr-aud","timestamp":"2026-10-06T00:00:00.000Z","cwd":"/Users/me/web"}}`,
+		`{"timestamp":"2026-10-06T00:00:10.000Z","type":"event_msg","payload":{"type":"user_message","message":"録音を聞いて"}}`,
+		`{"timestamp":"2026-10-06T00:20:00.000Z","type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"録音を聞いて"}]}],"window_number":2,"first_window_id":"w1","previous_window_id":"w1","window_id":"w2"}}`,
+		`{"timestamp":"2026-10-06T00:20:00.100Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"c1"}}}`,
+	)
+	bs := load(t, &Codex{Home: home})
+	if len(bs) != 1 {
+		t.Fatalf("sessions = %d, want 1", len(bs))
+	}
+	if c := bs[0].Finish(15).Compactions; len(c) != 1 || c[0] != float64(1791244800+1200) {
+		t.Errorf("コンパクション = %v, want [00:20] の 1 回", c)
+	}
+}

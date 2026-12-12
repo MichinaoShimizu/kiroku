@@ -47,8 +47,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
-          fetch-depth: 0
+          fetch-depth: 0 # すべてのブランチの履歴も取る（次のステップで origin/main と比べる）
           persist-credentials: false
+      # main に入ったコミットだけをリリースする（v で始まるタグは、main にないコミットにも打てるため）。
+      # tag.yml から呼ばれたときの GITHUB_SHA は main の push のコミットなので、取り出したタグのコミット（HEAD）で確かめる（tools/ci-guards_test.sh）
+      - name: Check that the tagged commit is on main
+        run: sh tools/on-main.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -64,7 +68,7 @@ jobs:
           syft-version: v1.57.2
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.20.5 # 版を固定する（Dependabot は追わないので、上げるときはここを書き換える）
+          version: v2.20.6 # 版を固定する（Dependabot は追わないので、上げるときはここを書き換える）
           args: release --clean --release-notes ${{ runner.temp }}/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

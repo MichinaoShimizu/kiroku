@@ -33,12 +33,30 @@ func TestEditLines(t *testing.T) {
 }
 
 // apply_patch のパッチから、ファイルごとの追加・削除を数える。移したファイルは移した先の名前、字下げされた見出しも読む。
+// ただし Update File の中の「 」で始まる行は、見出しに見えても中身の行（PatchDiff と同じ。Codex の streaming_parser.rs）。
 func TestPatchLines(t *testing.T) {
-	p := "*** Begin Patch\n*** Add File: new.go\n+package x\n+\n*** Update File: a.go\n@@ func f\n-old\n+new\n+new2\n ctx\n  *** Update File: b.go\n*** Move to: c.go\n-x\n*** Delete File: d.go\n*** End Patch"
+	p := "*** Begin Patch\n*** Add File: new.go\n+package x\n+\n  *** Update File: a.go\n*** Move to: c.go\n@@ func f\n-old\n+new\n+new2\n ctx\n  *** Update File: b.go\n-x\n*** Delete File: d.go\n*** End Patch"
 	got := PatchLines(p)
-	want := map[string][2]float64{"new.go": {2, 0}, "a.go": {2, 1}, "c.go": {0, 1}, "d.go": {0, 0}}
+	want := map[string][2]float64{"new.go": {2, 0}, "c.go": {2, 2}, "d.go": {0, 0}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("PatchLines = %v, want %v", got, want)
+	}
+}
+
+// PatchLines と PatchDiff は、同じ決まりで見出しを読む（Update File の中で字下げされた見出しのような行で、
+// 片方だけが別のファイルを数えていた）。
+func TestPatchLinesMatchesPatchDiff(t *testing.T) {
+	p := "*** Begin Patch\n*** Update File: docs.md\n@@\n example:\n  *** Update File: other.go\n-old\n+new\n*** End Patch"
+	lines := PatchLines(p)
+	if fmt.Sprint(lines) != "map[docs.md:[1 1]]" {
+		t.Errorf("PatchLines = %v, want only docs.md +1 -1", lines)
+	}
+	var files []string
+	for _, e := range PatchDiff(p) {
+		files = append(files, e.File)
+	}
+	if fmt.Sprint(files) != "[docs.md]" {
+		t.Errorf("PatchDiff files = %v, want [docs.md]", files)
 	}
 }
 

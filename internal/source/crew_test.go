@@ -33,7 +33,7 @@ func TestKiroCrewTagsKiroCLISessions(t *testing.T) {
 			crew++
 		}
 	}
-	if crew != 5 || k.Detail() != "うち Kiro Crew から 3 件・Crew の使用量の記録でクレジットを補った会話 1 件・Crew の使用量の記録だけにある 3 件（2.00 クレジット）" {
+	if crew != 5 || k.Detail() != "うち Kiro Crew から 3 件・Crew の使用量の記録で credits を補った会話 1 件・Crew の使用量の記録だけにある 3 件（2.00 credits）" {
 		t.Fatalf("Crew の目印 = %d, detail = %q", crew, k.Detail())
 	}
 	parent := find(bs, "1cb4ad2f-90ba-4c5f-970b-5767003804b9")
@@ -602,7 +602,7 @@ func TestKiroCrewSubagentUsage(t *testing.T) {
 	if n := nativeOf(tmp.Finish(15)); n["うちサブエージェント"].V != 1 || n["Crew から動かした会話"].V != 1 {
 		t.Errorf("残さないサブエージェントの参考指標 = %+v", n)
 	}
-	if d := k.Detail(); !strings.Contains(d, "クレジットを補った会話 1 件") {
+	if d := k.Detail(); !strings.Contains(d, "credits を補った会話 1 件") {
 		t.Errorf("detail = %q", d)
 	}
 }
@@ -2030,29 +2030,94 @@ func TestCrewLogManyIDsIsLinear(t *testing.T) {
 		}
 		return p
 	}
-	best := func(p string, n int) time.Duration {
-		var min time.Duration
-		for range 3 {
-			d := &crewLogDir{}
-			start := time.Now()
-			if err := readCrewLog(p, map[string]bool{}, d); err != nil {
-				t.Fatal(err)
-			}
-			if len(d.ids) != n+1 {
-				t.Fatalf("ids = %d, want %d", len(d.ids), n+1)
-			}
-			if e := time.Since(start); min == 0 || e < min {
-				min = e
-			}
+	once := func(p string, n int) time.Duration {
+		runtime.GC() // 前の回のごみ集めを、この回の時間に入れない
+		d := &crewLogDir{}
+		start := time.Now()
+		if err := readCrewLog(p, map[string]bool{}, d); err != nil {
+			t.Fatal(err)
 		}
-		return min
+		e := time.Since(start)
+		if len(d.ids) != n+1 {
+			t.Fatalf("ids = %d, want %d", len(d.ids), n+1)
+		}
+		return e
 	}
 	small, big := write(10000), write(40000)
-	a, b := best(small, 10000), best(big, 40000)
+	// 小と大を交互に測り、それぞれの最短を比べる。続けて測ると、ほかのテストの負荷が片方だけにかかり、比がずれる
+	// （go test ./... で並ぶパッケージの重い時間に大きいほうだけが当たって 8.4 倍になったことがある）
+	var a, b time.Duration
+	for range 5 {
+		if e := once(small, 10000); a == 0 || e < a {
+			a = e
+		}
+		if e := once(big, 40000); b == 0 || e < b {
+			b = e
+		}
+	}
 	// 小さいほうが速すぎると、比がタイマーの粒度や GC・スケジューラの揺れで決まるので、下限を置く
 	// （TestPromptTimesSameTimestampScales と同じ 5ms。2 乗なら大きいほうは何秒もかかるので、下限があっても見逃さない）
 	a = max(a, 5*time.Millisecond)
 	if b > 8*a {
 		t.Errorf("4× the lines took %.1f× as long (%v vs %v): reading is not linear", float64(b)/float64(a), b, a)
+	}
+}
+
+// 「データソース」の一言（日本語）は、画面と同じ言葉を使う: Kiro の credits は credits のまま、費用は推定費用（コストと言わない）
+func TestKiroDetailUsesViewTerms(t *testing.T) {
+	k := &KiroCLI{crew: 1, crewFixed: 1, crewText: 1, crewOnly: 1, crewCr: 2, crewElse: 1}
+	d := k.Detail()
+	for _, bad := range []string{"クレジット", "コスト"} {
+		if strings.Contains(d, bad) {
+			t.Errorf("Detail() に %q: %s", bad, d)
+		}
+	}
+	if !strings.Contains(d, "credits") || !strings.Contains(d, "推定費用") {
+		t.Errorf("Detail() = %s", d)
+	}
+}
+
+// crewEchoRow は Python の「not row.get("variants")」と同じく、空の値（None・[]・{}・""・False・0）だけを variants が「ない」とする。
+// 中身のある variants・meta.file_changes のある行、文でない content、assistant でない行、後ろに文が続く行は穴埋めの行ではない。
+func TestCrewEchoRowVariants(t *testing.T) {
+	const echo = "(No assistant response was recorded for the preceding turn.)"
+	row := func(text string) core.Obj {
+		var e core.Obj
+		if err := json.Unmarshal([]byte(text), &e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	base := `"role": "assistant", "content": "` + echo + `"`
+	cases := []struct {
+		name, row string
+		want      bool
+	}{
+		{"no variants", `{` + base + `}`, true},
+		{"null", `{` + base + `, "variants": null}`, true},
+		{"empty list", `{` + base + `, "variants": []}`, true},
+		{"list", `{` + base + `, "variants": ["a"]}`, false},
+		{"empty map", `{` + base + `, "variants": {}}`, true},
+		{"map", `{` + base + `, "variants": {"a": 1}}`, false},
+		{"empty string", `{` + base + `, "variants": ""}`, true},
+		{"string", `{` + base + `, "variants": "a"}`, false},
+		{"false", `{` + base + `, "variants": false}`, true},
+		{"true", `{` + base + `, "variants": true}`, false},
+		{"zero", `{` + base + `, "variants": 0}`, true},
+		{"number", `{` + base + `, "variants": 2}`, false},
+		{"file changes", `{` + base + `, "meta": {"file_changes": [{"path": "a.go"}]}}`, false},
+		{"empty file changes", `{` + base + `, "meta": {"file_changes": []}}`, true},
+		{"text after", `{"role": "assistant", "content": "` + echo + ` Done."}`, false},
+		{"not text", `{"role": "assistant", "content": [{"type": "text", "text": "` + echo + `"}]}`, false},
+		{"user", `{"role": "user", "content": "` + echo + `"}`, false},
+	}
+	for _, c := range cases {
+		if got := crewEchoRow(row(c.row)); got != c.want {
+			t.Errorf("%s: crewEchoRow = %v, want %v", c.name, got, c.want)
+		}
+	}
+	// JSON から読んだのではない型（int など）の variants は、中身があるかわからないので穴埋めの行としない
+	if crewEchoRow(core.Obj{"role": "assistant", "content": echo, "variants": 0}) {
+		t.Error("variants of another type: crewEchoRow = true, want false")
 	}
 }

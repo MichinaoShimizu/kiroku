@@ -29,8 +29,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # 形が変わって読めなければ、何も書かずに失敗する（ワークフローの失敗として知らせる）
+      # 取れなかった行（ネットワークの失敗、形が変わって読めないもの）は前の値のまま書き、このステップは失敗する。
+      # 取れた行の新しい版は issue に書いてから、最後のステップでジョブを失敗させる（ワークフローの失敗として知らせる）
       - name: Fetch the latest versions
+        id: fetch
+        continue-on-error: true
         run: go run ./tools/upstream
       - id: diff
         name: Compare with docs/upstream
@@ -43,10 +46,16 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "diff=$(git diff -- docs/upstream/agents.md | head -c 20000 | base64 -w0)" >> "$GITHUB_OUTPUT"
           fi
+      - name: Fail if a lookup failed
+        if: steps.fetch.outcome == 'failure'
+        run: |
+          echo "Some versions could not be fetched (see the Fetch step); their previous values were kept."
+          exit 1
 
   issue:
     needs: check
-    if: needs.check.outputs.changed == 'true'
+    # check が失敗しても（取れなかった行があっても）、取れた行の新しい版は知らせる
+    if: ${{ !cancelled() && needs.check.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write

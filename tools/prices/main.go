@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -352,16 +353,23 @@ var (
 	openaiAnchor = regexp.MustCompile(`^<a id="[a-z0-9-]+"></a>`)
 	openaiPrice  = regexp.MustCompile(`^(?:\$(\d+(?:\.\d+)?)|-)$`)
 	openaiLong   = regexp.MustCompile(`Short context: ≤(\d+)K input tokens\. Long context: >(\d+)K input tokens\.`)
+	// サービスティアの表の下の、期間限定の料金の注記（2026-12 から。表のほうに期間限定の料金が入る）:
+	// "Promotional Ultrafast pricing for GPT-6.2 Astra and Sol ends February 28, 2027 (Pacific time). Starting March 1, Ultrafast costs 6× the Standard rate for these models."
+	// 名前は "GPT-<版> <名前>" と、同じ版の "and <名前>"。この形でなければ推測せずに失敗する
+	openaiPromoName = regexp.MustCompile(`[A-Z][a-z]+`)
+	openaiPromo     = regexp.MustCompile(`^Promotional (\w+) pricing for GPT-(\d+(?:\.\d+)?) ([A-Z][a-z]+)((?:,? and [A-Z][a-z]+|, [A-Z][a-z]+)*) ends ([^.]+)\. Starting ([^,]+), \w+ costs (\d+)× the Standard rate for these models\.$`)
 )
 
 // openaiTiers は、Standard のほかに読むサービスティアの表（見出し → 控えの節の名前）。Codex の service_tier で選ぶ料金で、
 // 節の名前は internal/core の OpenAITiers の Name と同じ。どれもなければその節を書かない（料金表に残っていれば TestPricesMatchUpstream が知らせる）。
 // 「### <名前> list pricing data」の表（あれば）も同じ節に足す。期間限定の「### <名前> promotion pricing data」は日付で料金が変わるので使わず、
 // list の表と同じモデルがそろっていることだけ確かめる（promotion だけのモデルを黙って落とさないように）。
-var openaiTiers = []struct{ heading, name string }{
-	{"### Flex pricing data", "Flex"},
-	{"### Fast pricing data", "Fast"},
-	{"### Ultrafast pricing data", "Ultrafast"},
+// parent と sub は、見出しがないときに探す別の置き場所（parent の節の中の sub の見出し）。2026-12 から、Flex の表は
+// 「### Batch pricing data」の節の中の「#### Flex」にある。
+var openaiTiers = []struct{ heading, name, parent, sub string }{
+	{"### Flex pricing data", "Flex", "### Batch pricing data", "#### Flex"},
+	{"### Fast pricing data", "Fast", "", ""},
+	{"### Ultrafast pricing data", "Ultrafast", "", ""},
 }
 
 const openaiTableHead = "| Model ID | Input | Cached input | Cache write | Output | Long input | Long cached input | Long cache write | Long output |\n|---|---|---|---|---|---|---|---|---|\n"
@@ -484,11 +492,26 @@ func parseOpenAI(page string) (string, error) {
 	tierSeen := map[string]map[string][]string{}
 	for _, tr := range openaiTiers {
 		hd := lineIndex(lines, at, tr.heading)
+		if hd >= 0 && lineIndex(lines, hd+1, tr.heading) >= 0 {
+			return "", fmt.Errorf("%q appears twice", tr.heading)
+		}
+		if hd < 0 && tr.parent != "" {
+			if pa := lineIndex(lines, at, tr.parent); pa >= 0 {
+				end := len(lines) // parent の節は、次の「### 」の見出しまで
+				for i := pa + 1; i < len(lines); i++ {
+					if strings.HasPrefix(strings.TrimSpace(lines[i]), "### ") {
+						end = i
+						break
+					}
+				}
+				hd = lineIndex(lines[:end], pa+1, tr.sub)
+				if hd >= 0 && lineIndex(lines[:end], hd+1, tr.sub) >= 0 {
+					return "", fmt.Errorf("%q appears twice under %q", tr.sub, tr.parent)
+				}
+			}
+		}
 		if hd < 0 {
 			continue
-		}
-		if lineIndex(lines, hd+1, tr.heading) >= 0 {
-			return "", fmt.Errorf("%q appears twice", tr.heading)
 		}
 		rows, err := priceTables(lines, hd)
 		if err != nil {
@@ -550,6 +573,9 @@ func parseOpenAI(page string) (string, error) {
 			if len(promo) > 0 && promo[id] == nil {
 				return "", fmt.Errorf("%s: %s has list prices but no promotion prices", tr.name, id)
 			}
+		}
+		if err := openaiPromoList(lines, hd, tr.name, seen, tierSeen[tr.name], tb); err != nil {
+			return "", err
 		}
 	}
 
@@ -773,4 +799,67 @@ func (s snapshot) write(dir, date string) (bool, error) {
 		return false, err
 	}
 	return true, os.WriteFile(path, []byte(s.render(date)), 0o644)
+}
+
+// openaiPromoList は、サービスティアの節（見出し hd から次の「### 」まで）に期間限定の料金の注記があれば、表のそのモデルの行を
+// 注記の言う定価（Standard の N 倍）に置きかえる。表には期間限定の料金が載っているが、kiroku の料金表は日付を持たないので、
+// 期間限定の料金を使うと、期間の前後の推定費用まで変わってしまう（2026-12、メンテナーの判断: 過去の推定費用を変えない）。
+// 置きかえたモデルは、節の最後に注記として書く。
+func openaiPromoList(lines []string, hd int, tier string, std, tierRows map[string][]string, tb *strings.Builder) error {
+	end := len(lines)
+	for i := hd + 1; i < len(lines); i++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "### ") {
+			end = i
+			break
+		}
+	}
+	var notes []string
+	for i := hd + 1; i < end; i++ {
+		l := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(l, "Promotional ") {
+			continue
+		}
+		m := openaiPromo.FindStringSubmatch(l)
+		if m == nil || m[1] != tier {
+			return fmt.Errorf("%s: unexpected promotion note %q", tier, l)
+		}
+		ver, names := m[2], append([]string{m[3]}, openaiPromoName.FindAllString(m[4], -1)...)
+		mult, err := strconv.Atoi(m[7])
+		if err != nil || mult < 1 || mult > 100 {
+			return fmt.Errorf("%s: unexpected multiplier in %q", tier, l)
+		}
+		var ids []string
+		for _, n := range names {
+			id := "gpt-" + ver + "-" + strings.ToLower(n)
+			if tierRows[id] == nil || std[id] == nil {
+				return fmt.Errorf("%s: the promotion note names %s, which is not in both the %s and the standard table", tier, id, tier)
+			}
+			v := make([]string, len(std[id]))
+			for k, x := range std[id] {
+				if x == "-" {
+					v[k] = x
+					continue
+				}
+				f, err := strconv.ParseFloat(x, 64)
+				if err != nil {
+					return fmt.Errorf("%s: standard price %q of %s", tier, x, id)
+				}
+				v[k] = strconv.FormatFloat(math.Round(f*float64(mult)*1e6)/1e6, 'f', -1, 64) // 0.4×6 が 2.4000000000000004 にならないように
+			}
+			old := fmt.Sprintf("| %s | %s |\n", id, strings.Join(tierRows[id], " | "))
+			if strings.Count(tb.String(), old) != 1 {
+				return fmt.Errorf("%s: row of %s not found once", tier, id)
+			}
+			out := strings.Replace(tb.String(), old, fmt.Sprintf("| %s | %s |\n", id, strings.Join(v, " | ")), 1)
+			tb.Reset()
+			tb.WriteString(out)
+			tierRows[id] = v
+			ids = append(ids, id)
+		}
+		notes = append(notes, fmt.Sprintf("%s: %d× the standard rates (the list price). The page shows promotional rates until %s.", strings.Join(ids, ", "), mult, m[5]))
+	}
+	if len(notes) > 0 {
+		tb.WriteString("\n" + strings.Join(notes, "\n") + "\n")
+	}
+	return nil
 }

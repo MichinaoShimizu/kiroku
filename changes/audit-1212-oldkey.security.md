@@ -1,0 +1,1 @@
+- `kiroku serve` warns once in the terminal when a browser opens it with the correct key in a `?key=` address (from kiroku before 1.0), and names the key file to delete so the key in that browser's history stops working.

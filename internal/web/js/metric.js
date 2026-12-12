@@ -1,6 +1,6 @@
 // 上の帯とサマリーの数字を押したときの内訳（日ごと・エージェントごと・プロジェクトごと・モデルごと・セッション）
 /* ── 数字の内訳 ──
-   上の帯とサマリーの数字（トークン・目安コスト・月末の推定・クレジット・作業時間など）を押すと、画面の真ん中のダイアログで内訳を出す。
+   上の帯とサマリーの数字（トークン・推定費用・月末の推定・credits・作業時間など）を押すと、画面の真ん中のダイアログで内訳を出す。
    日ごと・エージェントごと・プロジェクトごと・モデルごとは期間の集計（Go）をそのまま使うので、合計と一致する。
    セッションの一覧だけは、期間にかかったセッションの、セッション全体の値（期間の外の分も入る） */
 const BRK = {
@@ -31,7 +31,7 @@ const BRK = {
   subagents: {n: "Subagents", h: "subagents"},
   costPerAsk: {n: "Estimated cost per prompt", h: "costPerAsk"},
 };
-// 内訳の大きな数字は、見出しの名前に「クレジット」とあるので単位を付けない（「Kiro クレジット 44」）
+// 内訳の大きな数字は、見出しの名前に credits とあるので単位を付けない（「Kiro credits 44」）
 const bigF = m => m.f === cr ? crN : m.f;
 const sesTok = s => [s.usage, ...(s.subagents || []).map(a => a.usage)].reduce((t,u) => t + (u ? u.in+u.out+u.cw+u.cw1h+u.cr : 0), 0);
 function sesMin(s){ const {ws, we} = period(); return s.segs.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, we) - Math.max(a, ws))/60, 0); } // 期間の中で作業していた分

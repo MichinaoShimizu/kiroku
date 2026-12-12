@@ -1,0 +1,1 @@
+- A small `.zst` history file that expands past the 1 GiB limit is no longer read up to the limit: its size is checked first, and nothing in it is read. Before, a 316 KB file (1.3 GiB decompressed) in the archive folder used 6.7 GiB of memory and 74 seconds, and its lines still reached the view although it was reported as unreadable

@@ -99,13 +99,14 @@ function prSteps(it, F){
   const say = k => V[k] === "done" ? t("done") : F.S[k] === "fix" ? t("needs a fix") : V[k] === "cur" ? (F.kind === "ready" ? t("ready") : t("waiting"))
     : k === "review" && noRev && PR_STAGES.indexOf(k) < at ? t("no review decision") : t("not yet");
   const cls = k => V[k] === "done" ? "" : F.S[k] === "fix" ? " fix" : V[k] === "cur" && F.kind === "ready" ? " ready" : "";
-  return {V, text: PR_STAGES.map(k => `${N[k]}: ${say(k)}`).join(LSEP()),
+  return {V, text: PR_STAGES.map(k => `${N[k]}${isJA() ? "：" : ": "}${say(k)}`).join(LSEP()),
     html: `<ol class="prsteps" aria-hidden="true">${PR_STAGES.map(k => `<li class="prstep ${V[k]}${cls(k)}"><i></i><span>${esc(N[k])}</span></li>`).join("")}</ol>`};
 }
 // prState は、状況の欄：段の図と、止まっている段の名前と時間
 function prState(it, now){
   const F = prFlow(it), age = prAge(F.since, now), P = prSteps(it, F);
-  const full = `${P.text}${isJA() ? "。" : ". "}${F.label}${age ? ` · ${age} ${F.basis}` : ""}`;
+  // 日本語は「最後のコミットから 3 時間」、英語は「3 hours since the last commit」の順
+  const full = `${P.text}${isJA() ? "。" : ". "}${F.label}${age ? ` · ${isJA() ? `${F.basis} ${age}` : `${age} ${F.basis}`}` : ""}`;
   return `<div class="prflow" role="img" aria-label="${esc(full)}" title="${esc(full)}">${P.html}
     <div class="prstop ${F.kind}"><b>${esc(F.label)}</b>${age ? `<span>${esc(age)}</span>` : ""}</div></div>`;
 }

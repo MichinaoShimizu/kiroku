@@ -188,8 +188,8 @@ func TestResultFailed(t *testing.T) {
 		"Process exited with code 3":                        true,
 		"Process running with session ID 12":                true,
 		"Output so far\nProcess running with session ID 12": true,
-		"plain text":        false,
-		`{"success": false`: false, // 読めない JSON は失敗にしない
+		"plain text":                                        false,
+		`{"success": false`:                                 false, // 読めない JSON は失敗にしない
 	} {
 		if got := ResultFailed(text); got != want {
 			t.Errorf("ResultFailed(%q) = %v, want %v", text, got, want)

@@ -2,7 +2,9 @@ package source
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,4 +174,135 @@ func TestCodeEditsCodexFork(t *testing.T) {
 			t.Errorf("edits = %+v, %v, want only sub.go", es, err)
 		}
 	})
+}
+
+// Codex の編集の呼び出しの形（function_call の apply_patch・shell、local_shell_call）と、結果が失敗のときの印。
+func TestCodeEditsCodexCalls(t *testing.T) {
+	const patch = `*** Begin Patch\n*** Update File: g.go\n@@\n-old\n+new\n*** End Patch`
+	args := func(v any) string {
+		b, _ := json.Marshal(v)
+		s, _ := json.Marshal(string(b))
+		return string(s)
+	}
+	call := func(typ, id, extra string) string {
+		return `{"type":"response_item","timestamp":"2026-11-30T01:00:00Z","payload":{"type":"` + typ + `","call_id":"` + id + `",` + extra + `}}` + "\n"
+	}
+	output := func(typ, id, out string) string {
+		return `{"type":"response_item","timestamp":"2026-11-30T01:00:01Z","payload":{"type":"` + typ + `","call_id":"` + id + `","output":` + out + `}}` + "\n"
+	}
+	cases := []struct {
+		name, body string
+		failed     bool
+	}{
+		{"function_call apply_patch", call("function_call", "f1", `"name":"apply_patch","arguments":`+args(map[string]any{"input": "*** Begin Patch\n*** Update File: g.go\n@@\n-old\n+new\n*** End Patch"})), false},
+		{"function_call shell", call("function_call", "f2", `"name":"shell","arguments":`+args(map[string]any{"command": []string{"apply_patch", "*** Begin Patch\n*** Update File: g.go\n@@\n-old\n+new\n*** End Patch"}})), false},
+		{"local_shell_call", call("local_shell_call", "l1", `"action":{"type":"exec","command":["bash","-lc","apply_patch <<'EOF'\n`+patch+`\nEOF"]}`), false},
+		{"failed exit code", call("function_call", "f3", `"name":"apply_patch","arguments":`+args(map[string]any{"input": "*** Begin Patch\n*** Update File: g.go\n@@\n-old\n+new\n*** End Patch"})) +
+			output("function_call_output", "f3", `"Exit code: 1\nWall time: 0.1 seconds\nOutput:\nerror: patch does not apply"`), true},
+		{"failed success false", call("local_shell_call", "l2", `"action":{"type":"exec","command":["bash","-lc","apply_patch <<'EOF'\n`+patch+`\nEOF"]}`) +
+			output("function_call_output", "l2", `{"content":"failed","success":false}`), true},
+		{"declined custom tool", call("custom_tool_call", "c1", `"name":"apply_patch","input":"`+patch+`"`) +
+			output("custom_tool_call_output", "c1", `"patch rejected by user"`), true},
+		{"succeeded", call("custom_tool_call", "c2", `"name":"apply_patch","input":"`+patch+`"`) +
+			output("custom_tool_call_output", "c2", `"Exit code: 0\nOutput:\nSuccess. Updated the following files:\nM g.go"`), false},
+		{"output of another call", call("custom_tool_call", "c3", `"name":"apply_patch","input":"`+patch+`"`) +
+			output("custom_tool_call_output", "other", `"patch rejected by user"`), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			es, cut, err := CodeEdits(writeJSONL(t, c.body))
+			if err != nil || cut || len(es) != 1 {
+				t.Fatalf("CodeEdits = %+v, %v, %v", es, cut, err)
+			}
+			if e := es[0]; e.File != "g.go" || strings.Join(e.Lines, "|") != "@|-old|+new" || e.Failed != c.failed || e.T != 1796000400 {
+				t.Errorf("edit = %+v, want g.go @|-old|+new failed %v", e, c.failed)
+			}
+		})
+	}
+	// 編集でない呼び出し（ふつうのシェル）は入れない
+	if es, _, _ := CodeEdits(writeJSONL(t, call("function_call", "x", `"name":"shell","arguments":`+args(map[string]any{"command": []string{"ls"}})))); len(es) != 0 {
+		t.Errorf("non-edit call = %+v", es)
+	}
+}
+
+// v1 の conversations の表（フォルダごとの行、会話 ID は中身）。中身の conversation_id（なければ key）で探し、
+// 同じ会話の行が 2 つあれば新しく保存した行（rowid の大きいもの）を使う。読めない行は飛ばす。
+func TestCodeEditsSQLiteV1(t *testing.T) {
+	conv := func(id, path string) string {
+		v := map[string]any{"history": []any{map[string]any{
+			"user":      map[string]any{"timestamp": "2026-11-30T01:00:00Z", "content": map[string]any{"Prompt": map[string]any{"prompt": "作って"}}},
+			"assistant": map[string]any{"ToolUse": map[string]any{"tool_uses": []any{map[string]any{"id": "u", "name": "fs_write", "args": map[string]any{"command": "create", "path": path, "file_text": "x\n"}}}}}}}}
+		if id != "" {
+			v["conversation_id"] = id
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	path := filepath.Join(t.TempDir(), "data.sqlite3")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`CREATE TABLE conversations (key TEXT, value TEXT)`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range [][2]any{
+		{"/w/a", conv("conv-a", "old.go")},
+		{"/w/b", conv("conv-b", "b.go")},
+		{"/w/a", conv("conv-a", "new.go")}, // 同じ会話を後で保存した行
+		{"conv-k", conv("", "k.go")},       // 中身に会話 ID のない古い行は key
+		{nil, conv("conv-n", "n.go")},      // key が NULL の行は読めないので飛ばす
+		{"/w/bad", "not json"},
+	} {
+		if _, err := db.Exec(`INSERT INTO conversations VALUES (?, ?)`, r[0], r[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	for id, want := range map[string]string{"conv-a": "new.go", "conv-b": "b.go", "conv-k": "k.go"} {
+		es, cut, err := CodeEditsSQLite(path, id)
+		if err != nil || cut || len(es) != 1 || es[0].File != want {
+			t.Errorf("%s: CodeEditsSQLite = %+v, %v, %v, want %s", id, es, cut, err, want)
+		}
+	}
+	for _, id := range []string{"conv-n", "conv-x", "/w/bad"} {
+		if _, _, err := CodeEditsSQLite(path, id); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: err = %v, want ErrNotExist", id, err)
+		}
+	}
+}
+
+// v1 の表を読む途中でデータベースが壊れていたら（rows.Err）、その誤りを返す（会話が「ない」ことにしない）。
+func TestCodeEditsSQLiteV1ReadError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sqlite3")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA page_size = 4096`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE conversations (key TEXT, value TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 400; i++ {
+		if _, err := db.Exec(`INSERT INTO conversations VALUES (?, ?)`, fmt.Sprintf("/w/%d", i), `{"conversation_id":"c`+strings.Repeat("x", 900)+`"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	// 表の葉のページのうち、前のほう（rowid の小さい、最後に読むところ）を壊す
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte(strings.Repeat("\xff", 4096)), 4*4096); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, _, err := CodeEditsSQLite(path, "conv-x"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("err = %v, want a read error", err)
+	}
 }

@@ -296,3 +296,39 @@ func TestDiskCacheReadsOnlyPicked(t *testing.T) {
 		t.Error("the picked source was not read")
 	}
 }
+
+// フォルダを確かめたあと、書く前にシンボリックリンクに入れかえられても（分け合う KIROKU_CACHE_DIR の下など）、
+// リンクの先には書かず、リンクの先の権限も変えない。書くのは確かめたフォルダの中だけ。
+func TestDiskCacheFolderSwappedBeforeWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	quietLog(t)
+	root := t.TempDir()
+	writeClaudeHistory(t, root, 1, 1)
+	srcs := []source.Source{&source.Claude{Root: root}}
+	want := map[string]bool{"claude": true}
+	target := filepath.Join(t.TempDir(), "shared")
+	os.MkdirAll(target, 0o777)
+	os.Chmod(target, 0o777)
+	dir := filepath.Join(t.TempDir(), "kiroku")
+	var l logLines
+	c := newLoadCache()
+	c.disk = openDiskCache(dir, 15, "", nil, l.logf)
+	collectCached(srcs, want, 15, c)
+	cacheWriteSwap = func(d string) {
+		os.Rename(d, d+".old")
+		if err := os.Symlink(target, d); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { cacheWriteSwap = nil })
+	c.saveToDisk()
+	c.disk.wait()
+	if st, _ := os.Stat(target); st.Mode().Perm() != 0o777 {
+		t.Errorf("changed the swapped-in folder to %o", st.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(target); len(ents) != 0 {
+		t.Errorf("wrote into the swapped-in folder: %v", ents)
+	}
+}

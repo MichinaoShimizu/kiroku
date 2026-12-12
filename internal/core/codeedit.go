@@ -156,6 +156,15 @@ func EditDiff(name string, args any) *CodeEdit {
 	return e
 }
 
+// PatchHeader は、apply_patch のパッチの行 l が見出し（*** で始まる行）でありうるかを返す。update は、今の
+// ファイルが Update File のものか。「+」「-」で始まる行と、Update File の中の「 」で始まる行は中身の行
+// （Codex の apply-patch の streaming_parser.rs も、Update File の中では行の頭を削らずに見出しを探す）。
+// それ以外は、字下げされていても見出しとして読む（シェルのヒアドキュメントの中など）。
+// PatchDiff・PatchLines と Codex の読み取り（変えたファイルの名前）が、同じ決まりで見出しを読むためのもの。
+func PatchHeader(l string, update bool) bool {
+	return l == "" || l[0] != '+' && l[0] != '-' && (l[0] != ' ' || !update)
+}
+
 // PatchDiff は、apply_patch のパッチ（*** Begin Patch 形式）を、ファイルごとの差分に分ける（Codex）。
 // 見出しは、字下げされていても読む（シェルのヒアドキュメントの中など）。ただし「+」「-」で始まる行と、
 // Update File の中の「 」で始まる行は、中身の行（Codex の apply-patch の streaming_parser.rs も、Update File の中では
@@ -170,7 +179,7 @@ func PatchDiff(patch string) []*CodeEdit {
 	for _, l := range strings.Split(patch, "\n") {
 		l = strings.TrimSuffix(l, "\r")
 		h := strings.TrimSpace(l)
-		header := l == "" || l[0] != '+' && l[0] != '-' && (l[0] != ' ' || !update)
+		header := PatchHeader(l, update)
 		switch {
 		case header && (strings.HasPrefix(h, "*** Add File: ") || strings.HasPrefix(h, "*** Update File: ") || strings.HasPrefix(h, "*** Delete File: ")):
 			cur = &CodeEdit{File: Runes(strings.TrimSpace(h[strings.Index(h, ": ")+2:]), EditFileMax), Tool: "apply_patch"}

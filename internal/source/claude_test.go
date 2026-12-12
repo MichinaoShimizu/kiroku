@@ -603,3 +603,38 @@ func TestClaudeSubagentTimeMatchByStart(t *testing.T) {
 		t.Errorf("subagents = %d %v, want first=haiku second=sonnet", n, got)
 	}
 }
+
+// Claude Code 2.1.339 は、間をおいたあとの最初の依頼を 2 度送ることがあり、同じ user の行（同じ uuid）が 2 行残る。
+// 同じファイルで前に見た uuid の user の行は、依頼に数えない（ツールの結果の行や、uuid のない行・違う uuid の同じ文はそのまま）。
+func TestClaudeDuplicateUserLineCountedOnce(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "-Users-me-app")
+	os.MkdirAll(dir, 0o755)
+	lines := []string{
+		`{"type":"user","uuid":"u1","timestamp":"2026-09-30T01:00:00Z","cwd":"/Users/me/app","message":{"role":"user","content":"一覧を作って"}}`,
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-09-30T01:01:00Z","message":{"id":"m1","model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"user","uuid":"r1","timestamp":"2026-09-30T01:01:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`,
+		`{"type":"assistant","uuid":"a2","timestamp":"2026-09-30T01:01:10Z","message":{"id":"m2","model":"claude-sonnet-5-5","content":[{"type":"text","text":"作りました"}]}}`,
+		// 間をおいたあとの依頼が 2 度書かれた
+		`{"type":"user","uuid":"u2","timestamp":"2026-09-30T03:00:00Z","message":{"role":"user","content":"続けて"}}`,
+		`{"type":"user","uuid":"u2","timestamp":"2026-09-30T03:00:00Z","message":{"role":"user","content":"続けて"}}`,
+		`{"type":"assistant","uuid":"a3","timestamp":"2026-09-30T03:01:00Z","message":{"id":"m3","model":"claude-sonnet-5-5","content":[{"type":"text","text":"続けます"}]}}`,
+		// 違う uuid なら、同じ文でも人がもう一度送った依頼
+		`{"type":"user","uuid":"u3","timestamp":"2026-09-30T03:05:00Z","message":{"role":"user","content":"続けて"}}`,
+	}
+	os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	bs := load(t, &Claude{Root: root})
+	if len(bs) != 1 {
+		t.Fatalf("セッション数 = %d, want 1", len(bs))
+	}
+	var got []string
+	for _, p := range bs[0].Prompts {
+		got = append(got, p.Text)
+	}
+	if want := []string{"一覧を作って", "続けて", "続けて"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("依頼 = %q, want %q", got, want)
+	}
+	if n := bs[0].ToolCounts()["Bash"]; n != 1 {
+		t.Errorf("Bash = %d, want 1", n)
+	}
+}

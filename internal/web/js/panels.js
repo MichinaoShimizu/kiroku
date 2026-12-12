@@ -28,13 +28,17 @@ function searchPanel(){
   const ss0 = DATA.filter(s => !st.hidden.has(keyOf(s)) && searchText(s).includes(q)).sort((a,b) => b.start - a.start);
   const cs0 = (META.git || []).filter(gitHit).sort((a,b) => b.t - a.t);
   // プロジェクトで絞る：結果の多いプロジェクトから 8 つまでを札にする（もう一度押すと、すべてに戻る）
-  const pc = new Map(); [...ss0.map(s => s.project), ...cs0.map(c => c.project)].forEach(p => pc.set(p, (pc.get(p) || 0) + 1));
-  const projs = [...pc].sort((a, b) => b[1] - a[1]).slice(0, 8), sp = st.srP && pc.has(st.srP) ? st.srP : "";
+  // 札の数は、セッションとコミットを分けて「12 · 3」と（足した数では、何の数かわからない）。何の数かは、札の並びの頭に字で
+  const pc = new Map(), pn = (p, i) => { const n = pc.get(p) || [0, 0]; n[i]++; pc.set(p, n); };
+  ss0.forEach(s => pn(s.project, 0)); cs0.forEach(c => pn(c.project, 1));
+  const projs = [...pc].sort((a, b) => (b[1][0] + b[1][1]) - (a[1][0] + a[1][1])).slice(0, 8), sp = st.srP && pc.has(st.srP) ? st.srP : "";
   // エージェントで絞る（セッションだけ。コミットはエージェントを持たないので、エージェントを選ぶと AI が実行したコミットだけにする）
   const ac = new Map(); ss0.forEach(s => ac.set(s.source, (ac.get(s.source) || 0) + 1)); const sa = st.srA && ac.has(st.srA) ? st.srA : "";
   const ss = ss0.filter(s => (!sp || s.project === sp) && (!sa || s.source === sa)), cs = cs0.filter(c => (!sp || c.project === sp) && (!sa || (c.ai && ss0.some(s => s.id === c.session && s.source === sa))));
-  const chips = projs.length > 1 ? `<div class="srprj" role="group" aria-label="${esc(t("Project"))}">${[["", t("All projects"), ss0.length + cs0.length], ...projs].map(([p, name, n]) => `<button type="button" class="pill srp" data-p="${esc(p)}" aria-pressed="${p === sp}">${esc(p === "" ? name : p)} <span class="muted">${n ?? name}</span></button>`).join("")}</div>` : "";
-  const achips = ac.size > 1 ? `<div class="srprj" role="group" aria-label="${esc(t("Agent"))}">${[["", t("All agents"), ss0.length], ...[...ac].sort((a, b) => b[1] - a[1])].map(([a, name, n]) => `<button type="button" class="pill sra" data-a="${esc(a)}" aria-pressed="${a === sa}">${esc(a === "" ? name : a)} <span class="muted">${n ?? name}</span></button>`).join("")}</div>` : "";
+  const pcl = ([sn, cn]) => t("{s}, {c}", {s: plural(sn, "session"), c: plural(cn, "commit")});
+  const chips = projs.length > 1 ? `<div class="srprj" role="group" aria-labelledby="srpl"><span class="srpl" id="srpl">${esc(t("By project (sessions · commits)"))}</span>${[["", [ss0.length, cs0.length]], ...projs].map(([p, n]) => { const name = p === "" ? t("All projects") : p;
+    return `<button type="button" class="pill srp" data-p="${esc(p)}" aria-pressed="${p === sp}" aria-label="${esc(`${name}: ${pcl(n)}`)}">${esc(name)} <span class="muted">${n[0]} · ${n[1]}</span></button>`; }).join("")}</div>` : "";
+  const achips = ac.size > 1 ? `<div class="srprj" role="group" aria-labelledby="sral"><span class="srpl" id="sral">${esc(t("By agent (sessions)"))}</span>${[["", t("All agents"), ss0.length], ...[...ac].sort((a, b) => b[1] - a[1])].map(([a, name, n]) => `<button type="button" class="pill sra" data-a="${esc(a)}" aria-pressed="${a === sa}">${esc(a === "" ? name : a)} <span class="muted">${n ?? name}</span></button>`).join("")}</div>` : "";
   const row = s => { const h = hitOf(s, q);
     return `<button class="srow ag" data-s="${esc(s.id)}" style="--c:${colorOf(keyOf(s))};--ag:${agColor(s.source)}"><time>${md(s.start)}<small>${hm(s.start)}</small></time>
       <span class="b"><span class="ti">${agMark(s.source)}${h.h && h.label === "Title" ? h.h : esc(s.title)}</span><span class="me">${esc(s.project)}${s.branch ? ` · ${esc(s.branch)}` : ""} · ${esc((s.source))}</span>
@@ -56,6 +60,7 @@ function searchPanel(){
   const grow = (k, n, sel) => { const b = R.querySelector(sel === "s" ? "#srmS" : "#srmC"); if (!b) return;
     b.onclick = () => { st[k] = n + SR_STEP; searchPanel(); const f = R.querySelectorAll(`.srow[data-${sel}]`)[n]; if (f) f.focus(); }; };
   grow("srN", nS, "s"); grow("scN", nC, "c");
+  srFit();
   const open = (t, id) => { st.mode = "week"; st.week = mondayOf(new Date(t*1000)); select(id); };
   R.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const s = DATA.find(x => x.id === b.dataset.s); if (s) open(s.start, s.id); });
   R.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { const c = META.git.find(x => x.hash === b.dataset.c); if (c) open(c.t, "git:" + c.hash); });
@@ -63,6 +68,20 @@ function searchPanel(){
   R.querySelectorAll(".srp").forEach(b => b.onclick = () => { st.srP = b.dataset.p === st.srP ? "" : b.dataset.p; st.srN = st.scN = 0; searchPanel(); const nb = R.querySelector(`.srp[data-p="${CSS.escape(b.dataset.p)}"]`); if (nb) nb.focus(); });
   $("#sclear").onclick = () => { $("#q").value = ""; st.q = ""; st.srN = st.scN = 0; render(); };
 }
+// srFit は、検索結果の 2 つの枠を、画面の下の端まで伸ばす（決まった高さでは、広い画面で下が空き、「さらに表示」が枠の中に隠れていた）。
+// 枠の上から画面の下までが狭いとき（縦に並べた 2 つ目の枠など）は、見出しの下の画面の高さまで（ページをスクロールして見る）
+function srFit(){ const R = $("#sres"); if (!R || R.hidden) return;
+  const hdr = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hdr")) || 64;
+  const ps = [...R.querySelectorAll(".srgrid .panel")], tops = ps.map(p => Math.round(p.getBoundingClientRect().top));
+  // 縦に並ぶとき（狭い画面）は、ページをスクロールして読むので、どの枠も画面の高さ（見出しの下）まで。画面の下の端に合わせて縮めない
+  const side = ps.length > 1 && tops.every(t => t === tops[0]);
+  const fit = []; ps.forEach(p => { const top = p.getBoundingClientRect().top + scrollY, room = innerHeight - top - 16, full = Math.max(320, innerHeight - hdr - 24);
+    p.style.maxHeight = Math.round(side || ps.length === 1 ? (room >= 360 ? room : full) : full) + "px"; if ((side || ps.length === 1) && room >= 360) fit.push([p, room]); });
+  // 枠の下の余白（ページの下の端まで）の分だけページがスクロールするなら、その分だけ縮める（枠の下の端が画面の下に来るように）
+  const ex = document.documentElement.scrollHeight - innerHeight; if (ex > 0) fit.forEach(([p, room]) => { p.style.maxHeight = Math.round(Math.max(360, room - ex)) + "px"; });
+  // 下に続きがあるあいだは、枠の下の端をぼかす（.srdown。最後まで読むと消える）
+  R.querySelectorAll(".srgrid .panel").forEach(p => { const down = () => p.classList.toggle("srdown", p.scrollTop + p.clientHeight < p.scrollHeight - 4); p.onscroll = down; down(); }); }
+addEventListener("resize", () => { if (st.q) srFit(); });
 /* 日報の事実：プロジェクトごとに、時間・コミット・PR を Markdown で並べる。日報を書く AI に、変えずに使ってもらう土台。
    何をしたかは入れない。それは AI に履歴ファイルから書いてもらう */
 /* 報告に入れないもの: 凡例で隠したセッションと、プロジェクトで色分けして隠したプロジェクトのコミット（カレンダーと同じ）。

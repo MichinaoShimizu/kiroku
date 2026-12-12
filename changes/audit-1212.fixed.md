@@ -1,0 +1,9 @@
+- Codex: a line inside an `apply_patch` Update File section that only looks like a file header (an indented `*** Update File: …` in the changed text) is no longer counted as another edited file. The edited-file list and the added and removed lines now read headers the same way as Code changes and Codex itself
+- Japanese view: "Copy as Markdown" wrote a credit-balance limit hit in English; it now uses the screen's label (クレジット残高が尽きた（クレジットを追加）)
+- Japanese view: the Kiro Crew line under Data sources says credits and 推定費用, as the rest of the view does, instead of クレジット and コスト
+- Japanese view: the Pull requests page status reads 「最後のコミットから 3 時間」 in Japanese word order, with 「：」 after each step name; formula day counts are spaced (「7 日」); Code changes counts read 「{n} 回の編集」
+- The calendar's usage-limit mark joins the session title with " · " like the credit-balance mark, instead of parentheses
+- `kiroku serve`: the cache for a faster start is no longer reused after the computer moves to a time zone that shares today's abbreviation and offset but has other daylight-saving rules (Denver and Phoenix in winter), which could put times without a zone in the wrong hour
+- Summary: the Worth a look mark next to "From input to output" announced itself as "Heaviest sessions" while opening "Long conversations"; it now has the name of the dialog it opens
+- Summary: with $10 or more so far, the end-of-period estimate in the cost tile dropped below the value at 1100–1440 px; the model mix now moves below instead. On phones, "· 2 credits over" in the top bar no longer breaks in the middle
+- Codex: gpt-5, gpt-5-mini, gpt-5-nano and gpt-5-pro, which OpenAI no longer lists, keep their last published prices, so older sessions (including gpt-5-codex) still show an estimated cost

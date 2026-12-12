@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+)
 
 func TestNpmVersion(t *testing.T) {
 	if v, err := npmVersion([]byte(`{"name":"x","version":"2.1.299"}`)); err != nil || v != "2.1.299" {
@@ -47,5 +52,50 @@ func TestGithubTag(t *testing.T) {
 		if _, err := githubTag([]byte(bad), semver); err == nil {
 			t.Errorf("%s: want an error", bad)
 		}
+	}
+}
+
+// 1 つの取得が失敗しても、取れた行は新しくして書き、取れなかった行は前の控えの値を残す（失敗は failed で知らせる）。
+// 前の控えにない・版の形でない値は残さず「?」にする。
+func TestBuildKeepsPreviousOnFailure(t *testing.T) {
+	ok := func(v string) func(*http.Client) (string, error) {
+		return func(*http.Client) (string, error) { return v, nil }
+	}
+	fail := func(*http.Client) (string, error) { return "", errors.New("HTTP 403") }
+	agents := []agent{
+		{"Claude Code", "npm", ok("2.1.340")},
+		{"Kiro Crew", "GitHub kirodotdev/kirocrew (latest release)", fail},
+		{"Kiro IDE", "kiro.dev", fail},
+	}
+	ts := []tool{
+		{"syft", "GitHub anchore/syft", semver, stepPin("anchore/sbom-action/download-syft@", "syft-version"), fail, []string{"ci.yml"}},
+		{"Go", "go.dev/dl", semver, toolchainPin, ok("1.27.6"), []string{"missing.mod"}},
+	}
+	files := map[string]string{"ci.yml": ciFixture}
+	read := func(p string) ([]byte, error) {
+		if s, ok := files[p]; ok {
+			return []byte(s), nil
+		}
+		return nil, errors.New("no such file")
+	}
+	prev := "| Agent | Latest | Source |\n|---|---|---|\n| Claude Code | 2.1.339 | npm |\n| Kiro Crew | 0.15.0 | GitHub kirodotdev/kirocrew (latest release) |\n| Kiro IDE | 1.7 \\| [x](https://e.x) | kiro.dev |\n" +
+		"| Tool | Pinned | Latest | Source |\n|---|---|---|---|\n| syft | 1.54.1 | 1.57.2 | GitHub anchore/syft |\n| Go | 1.26.12 | 1.27.5 | go.dev/dl |\n"
+	text, failed := build(nil, agents, ts, read, prev)
+	for _, want := range []string{
+		"| Claude Code | 2.1.340 | npm |",
+		"| Kiro Crew | 0.15.0 | GitHub kirodotdev/kirocrew (latest release) |",
+		"| Kiro IDE | ? | kiro.dev |",
+		"| syft | 1.54.1 | 1.57.2 | GitHub anchore/syft |",
+		"| Go | 1.26.12 | 1.27.6 | go.dev/dl |",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	if len(failed) != 4 {
+		t.Errorf("failed = %q, want Kiro Crew, Kiro IDE, syft and Go pinned", failed)
+	}
+	if _, failed := build(nil, agents[:1], ts[:0], read, ""); len(failed) != 0 {
+		t.Errorf("failed = %q, want none", failed)
 	}
 }

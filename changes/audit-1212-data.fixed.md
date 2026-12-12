@@ -1,0 +1,3 @@
+- Codex: automatic approval review (guardian) usage that is only in the requesting thread's rollout (ephemeral reviewers and the async scorer) is now counted, priced at the reviewer's model, and a pooled reviewer's response is counted once
+- Kiro Crew: when a Crew conversation on the KAS engine is counted as its Kiro IDE / CLI (V3) session and that session records no credits, the credits from Crew's usage records are kept on it instead of being dropped
+- Claude Code: a prompt written twice with the same `uuid` (Claude Code 2.1.339 could send the first message after a pause twice) is counted once
