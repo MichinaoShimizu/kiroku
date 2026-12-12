@@ -471,16 +471,16 @@ func (k *KiroCLI) Detail() string {
 		parts = append(parts, fmt.Sprintf("うち Kiro Crew から %d 件", k.crew))
 	}
 	if k.crewFixed > 0 {
-		parts = append(parts, fmt.Sprintf("Crew の使用量の記録でクレジットを補った会話 %d 件", k.crewFixed))
+		parts = append(parts, fmt.Sprintf("Crew の使用量の記録で credits を補った会話 %d 件", k.crewFixed))
 	}
 	if k.crewText > 0 {
 		parts = append(parts, fmt.Sprintf("Crew の会話の記録だけにある %d 件", k.crewText))
 	}
 	if k.crewOnly > 0 {
-		parts = append(parts, fmt.Sprintf("Crew の使用量の記録だけにある %d 件（%.2f クレジット）", k.crewOnly, k.crewCr))
+		parts = append(parts, fmt.Sprintf("Crew の使用量の記録だけにある %d 件（%.2f credits）", k.crewOnly, k.crewCr))
 	}
 	if k.crewElse > 0 {
-		parts = append(parts, fmt.Sprintf("Claude Code・Codex で動かした %d ターンのトークンとコストは、それぞれの履歴で数える", k.crewElse))
+		parts = append(parts, fmt.Sprintf("Claude Code・Codex で動かした %d ターンのトークンと推定費用は、それぞれの履歴で数える", k.crewElse))
 	}
 	return strings.Join(parts, "・")
 }

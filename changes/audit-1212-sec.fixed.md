@@ -1,0 +1,2 @@
+- Reading a large Codex fork or subagent file that has no `thread_settings_applied` marker no longer keeps the whole file in memory while waiting for the marker
+- A usage limit hit and a "Credit balance is too low" hit within a minute of each other are no longer merged into one hit labelled as the credit balance running out; they are shown as two hits, each with its own label

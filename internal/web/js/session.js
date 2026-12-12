@@ -216,7 +216,7 @@ function flowEvents(s){ // l: 何が起きたか / d: 中身（狭い画面で�
   (s.prAt || []).forEach(p => ev.push({t: p.t, k: "pr", l: t("Created a pull request"), d: `<button class="evd" data-pr="${esc(prKey(s, p))}">${esc(p.url ? prName(p.url) : t("Pull request"))}</button>`}));
   const actL = {merge: t("Merged a pull request"), approve: t("Approved a pull request"), review: t("Reviewed a pull request")};
   (s.prActs || []).forEach(a => { if (actL[a.k]) ev.push({t: a.t, k: "pr", l: actL[a.k], d: a.ref ? `<span class="evd mono">${esc(a.ref)}</span>` : ""}); }); // AI がした PR のマージ・レビュー。どの PR かは、コマンドや MCP の引数に番号があるときだけ
-  (s.limits || []).forEach((at, i) => { const c = limitCredit(s, at), r = c ? "" : limitReset(s, i); ev.push({t: at, k: "warn", l: c ? t("Credit balance ran out (add credits)") : t("Hit a usage limit"), d: r ? `<span class="evd">${esc(t("resets {time}", {time: r}))}</span>` : ""}); }); // 解除の時刻はエラー文のまま（日付や時間帯がないこともある）
+  (s.limits || []).forEach((at, i) => { const c = limitCredit(s, at), r = c ? "" : limitReset(s, i); ev.push({t: at, k: "warn", ic: c ? "coin" : undefined, l: c ? t("Credit balance ran out (add credits)") : t("Hit a usage limit"), d: r ? `<span class="evd">${esc(t("resets {time}", {time: r}))}</span>` : ""}); }); // 解除の時刻はエラー文のまま（日付や時間帯がないこともある）
   (s.interruptsAt || []).forEach(at => ev.push({t: at, k: "int", l: t("Interrupted")}));
   (s.compactions || []).forEach((at, i) => { const k = compactKind(s, i); ev.push({t: at, k: "cmp", l: t("Conversation compacted"), d: k ? `<span class="evd">${esc(k)}</span>` : ""}); });
   (s.notes || []).forEach(x => { if (x.t) ev.push({t: x.t, k: `note ${x.kind}`, ic: NOTE_ICON[x.kind] || "note", l: NOTE_LABEL()[x.kind] || NOTE_LABEL().other, d: `<span class="evd">${esc(x.text)}</span>`}); }); // 人が打っていないもの（通知・要約など）
@@ -239,9 +239,10 @@ async function fullText(s, i, rp){
   if (LIVE) try { const r = await kfetch(`${rp ? "reply" : "prompt"}?id=${encodeURIComponent(s.id)}&i=${i}`); if (r.ok) return {text: await r.text(), cut: false}; } catch {}
   return {text, cut: true};
 }
-/* セッションの会話を Markdown に（別のエージェントへの引き継ぎや、PR・メモに経緯を貼るため）。見出しは発言者と時刻、本文は記録のまま */
+/* セッションの会話を Markdown に（別のエージェントへの引き継ぎや、PR・メモに経緯を貼るため）。見出しは発言者と時刻、本文は記録のまま囲みに入れる。
+   本文は他人も書けるので、中に「## AI · 10:00」や HTML があっても、本物の見出し・HTML として働かないように、中のバッククォートより長い囲み（mdFence）に入れる */
 async function sessionMarkdown(s){
-  const head = mdSessionHead(s, `${md(s.start)} ${hm(s.start)} – ${hm(s.end)}`); // 見出しは打ち消す。本文は記録のまま（会話の写しとして貼るため）
+  const head = mdSessionHead(s, `${md(s.start)} ${hm(s.start)} – ${hm(s.end)}`); // 見出しは打ち消す。本文は記録のまま囲みの中に（会話の写しとして貼るため）
   const parts = [], items = [];
   s.prompts.forEach((p, i) => { items.push([i, false, p]); if (p.reply) items.push([i, true, p.reply]); });
   const texts = [];
@@ -252,9 +253,9 @@ async function sessionMarkdown(s){
     .sort((a, b) => a.t - b.t);
   let e = 0, cut = false;
   const flush = until => { const L = []; for (; e < ev.length && ev[e].t < until; e++){ const x = ev[e], d = x.d ? (/^https?:\/\//i.test(x.d) ? mdURL(x.d) : mdText(x.d)) : "";
-    L.push(`- ${hm(x.t)} ${mdText(t(x.l))}${d ? " — " + d : ""}`); } if (L.length) parts.push(...L, ""); };
+    L.push(`- ${hm(x.t)} ${mdText(t(mdEventLabel(x)))}${d ? " — " + d : ""}`); } if (L.length) parts.push(...L, ""); };
   items.forEach(([, rp, p], k) => { const r = texts[k]; cut = cut || r.cut; if (p.t) flush(p.t);
-    parts.push(`## ${rp ? "AI" : t("You")}${p.t ? " · " + hm(p.t) : ""}`, "", r.text.trim() + (r.cut ? " …" : ""), ""); });
+    parts.push(`## ${rp ? "AI" : t("You")}${p.t ? " · " + hm(p.t) : ""}`, "", mdFence(r.text.trim() + (r.cut ? " …" : "")), ""); });
   flush(Infinity);
   return {text: [...head, "", ...parts].join("\n").trim() + "\n", cut};
 }
@@ -298,6 +299,7 @@ function reviewFlow(prompts, ev, n, max){
   flush(prompts.length > n ? (prompts.slice(n).find(p => p.t) || {t: Infinity}).t : Infinity);
   return L;
 }
+const mdEventLabel = x => x.m || x.l; // Markdown に出す出来事の名前（t() で読む人の言葉に。JA_TEXT にあること: TestMarkdownEventsTranslated）
 function reviewEvents(s){ // 流れの出来事のうち、振り返りに効くものを文字だけで（画面の flowEvents は HTML を作るので使わない）
   const ev = [];
   commitsOf(s).forEach(c => ev.push({t: c.t, l: c.ai ? "AI committed" : "Committed by hand", d: c.subject}));
@@ -306,7 +308,8 @@ function reviewEvents(s){ // 流れの出来事のうち、振り返りに効く
   (s.prActs || []).forEach(a => { if (actL[a.k]) ev.push({t: a.t, l: actL[a.k], d: a.ref}); });
   (s.interruptsAt || []).forEach(t => ev.push({t, l: "Interrupted"}));
   (s.compactions || []).forEach(t => ev.push({t, l: "Conversation compacted"}));
-  (s.limits || []).forEach(t => ev.push({t, l: (s.limitCredit || []).includes(t) ? "Hit a usage limit: the credit balance ran out" : "Hit a usage limit"}));
+  // クレジットが尽きたものは、振り返りのプロンプト（英語）には説明つきで、Markdown（読む人の言葉）には画面と同じ名前（m）で
+  (s.limits || []).forEach(t => ev.push((s.limitCredit || []).includes(t) ? {t, l: "Hit a usage limit: the credit balance ran out", m: "Credit balance ran out (add credits)"} : {t, l: "Hit a usage limit"}));
   s.subagents.forEach(a => { if (a.start) ev.push({t: a.start, l: "Subagent", d: a.type}); });
   return ev.filter(x => x.t).sort((a, b) => a.t - b.t);
 }
@@ -396,9 +399,15 @@ function focusOpener(sel, from){ // 閉じたら、詳細を開いた要素（�
 // 前後のセッション（いま見えている条件で絞ったセッションを、始まった順に並べたときの前と次）。詳細の上の帯の ‹ › と ←→ で移る
 function sesNeighbors(id){ const xs = DATA.filter(matches).sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1)), i = xs.findIndex(s => s.id === id);
   return i < 0 ? {} : {prev: xs[i - 1], next: xs[i + 1]}; }
-// goSession は、前後のセッションへ移る（戻るの積み上げには入れない。カレンダーもそのセッションの週・月へ）
-function goSession(s){ if (!s) return; const d = new Date(s.start * 1000);
-  if (st.mode === "month") st.month = monthOf(d); else st.week = mondayOf(d);
+// goSession は、前後のセッションへ移る（戻るの積み上げには入れない。カレンダーもそのセッションの週・月へ）。
+// 表示中の週・月にかかるセッション（日曜から月曜へまたがるものなど）なら、週・月はそのまま。
+// 前後に移って戻ってきたセッションは、そのセッションを見ていたときの週・月に戻す（← → で元のセッションと週に戻る）。覚えは詳細を閉じるまで
+const sesWk = new Map();
+function goSession(s){ if (!s) return; const d = new Date(s.start * 1000), M = st.mode === "month", cur = M ? st.month : st.week;
+  if (st.sel) sesWk.set(st.sel, {mode: st.mode, at: cur.getTime()});
+  const ws = cur.getTime() / 1000, we = (M ? new Date(cur.getFullYear(), cur.getMonth() + 1, 1) : addDays(cur, 7)).getTime() / 1000, was = sesWk.get(s.id);
+  if (was && was.mode === st.mode){ if (M) st.month = new Date(was.at); else st.week = new Date(was.at); }
+  else if (!(s.start < we && s.end > ws)){ if (M) st.month = monthOf(d); else st.week = mondayOf(d); }
   st.sel = s.id; tipOff(); render(); flowToTop(); dtopSync(); }
 // flowToTop は、詳細をプロンプトの流れの始まりから読める位置に戻す。全画面と、流れが下にある狭い画面では流れの見出しを上端に、
 // 広い画面では詳細のいちばん上に（流れは左の列の頭から見えている）。位置は描いた後の実際の座標で測る
@@ -419,6 +428,7 @@ function toggleFlowFull(on){ const D = $("#drawer"), v = on ?? !D.classList.cont
 function select(id){ // 詳細の中で別の詳細へ移ったときは、戻れるように前のものを積む
   if (id && !st.sel) focusDrawer.next = openerOf(lastClick) || openerOf(document.activeElement);
   if (id && st.sel && id !== st.sel){ st.back.push(st.sel); (st.backTop ||= []).push($("#panel").scrollTop); } else if (!id){ st.back = []; st.backTop = []; } // 戻ったとき、読んでいた位置に戻す
+  if (!id || !st.sel) sesWk.clear(); // 前後のセッションの週の覚えは、詳細を開き直したら・閉じたら捨てる
   if (!id || !DATA.some(x => x.id === id)) $("#drawer").classList.remove("flowfull"); // 閉じたとき・セッション以外の詳細では、全画面をやめる
   st.sel = id; tipOff(); render(); if (id) $("#panel").scrollTop = 0; dtopSync(); }
 // 詳細の題名が上へ流れて見えなくなったら、上の帯（#dtop）に小さく出す（どの詳細を読んでいるかわからなくならないように）

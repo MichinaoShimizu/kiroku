@@ -154,13 +154,21 @@ func TestPricesMatchUpstream(t *testing.T) {
 			t.Errorf("OpenAILongPrices[%q] = %v, 公式は %v", id, got, want)
 		}
 	}
+	for id := range OpenAIRetired {
+		if _, ok := oai[id]; ok {
+			t.Errorf("OpenAIRetired の %s が公式の表に戻った（OpenAIRetired から外して料金を合わせる）", id)
+		}
+		if _, ok := OpenAIPrices[id]; !ok {
+			t.Errorf("OpenAIRetired の %s が OpenAIPrices にない（最後に公開された料金を残す）", id)
+		}
+	}
 	for id := range OpenAIPrices {
-		if _, ok := oai[id]; !ok {
+		if _, ok := oai[id]; !ok && OpenAIRetired[id] == "" {
 			t.Errorf("OpenAIPrices の %s は公式の表にない", id)
 		}
 	}
 	for id := range OpenAILongPrices {
-		if _, ok := oai[id]; !ok {
+		if _, ok := oai[id]; !ok && OpenAIRetired[id] == "" {
 			t.Errorf("OpenAILongPrices の %s は公式の表にない", id)
 		}
 	}
@@ -194,12 +202,12 @@ func TestPricesMatchUpstream(t *testing.T) {
 			}
 		}
 		for id := range tier.Rates {
-			if _, ok := rows[id]; !ok {
+			if _, ok := rows[id]; !ok && OpenAIRetired[id] == "" {
 				t.Errorf("OpenAITiers[%q].Rates の %s は公式の表にない", key, id)
 			}
 		}
 		for id := range tier.Long {
-			if _, ok := rows[id]; !ok {
+			if _, ok := rows[id]; !ok && OpenAIRetired[id] == "" {
 				t.Errorf("OpenAITiers[%q].Long の %s は公式の表にない", key, id)
 			}
 		}

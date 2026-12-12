@@ -256,6 +256,43 @@ try {
     check("プルリクエストの表では、← → T M で隠れたカレンダーの期間が変わらない", await view() === "prs" && JSON.stringify(w0) === JSON.stringify(w1), JSON.stringify({w0, w1}));
     await pg.close();
   }
+  // 1000 px のプルリクエストのカードは 2 列（左にリポジトリ・タイトル・状況と更新、右にセッションとコピーのボタン）で、カードの幅を使う。
+  // 以前は 1 列で、中身がカードの左 6 割に詰まり、9 件でページが 3000 px ほどになっていた（監査 2026-12-12 の L6）。
+  // /prs の答えはダミーの 9 件に差しかえる（GitHub には問い合わせない。PATH の gh は何もせずに失敗する偽物）
+  for (const locale of ["en-US", "ja-JP"]) {
+    await writeFile(path.join(fakeBin, "gh"), "#!/bin/sh\nexit 1\n"); await chmod(path.join(fakeBin, "gh"), 0o755);
+    const pp = await startExtra([...serveArgs, "--prs"], { PATH: `${fakeBin}${path.delimiter}${process.env.PATH}` });
+    const cctx = await b.newContext({ viewport: { width: 1000, height: 800 }, locale });
+    const pg = await cctx.newPage(), now = Math.floor(Date.now() / 1000);
+    const items = Array.from({ length: 9 }, (_, i) => ({ url: `https://github.com/example/repo-${i % 3}/pull/${i + 1}`, repo: `example/repo-${i % 3}`, number: i + 1,
+      title: `Dummy pull request ${i + 1} that changes something`, author: i % 3 ? "someone" : "", draft: i === 6, created: now - 86400 * (i + 2), updated: now - 3600 * (i + 1),
+      review: ["approved", "changes", "required"][i % 3], checks: ["passing", "failing", "pending"][i % 3], conflict: i === 4, pushed: now - 7200 * (i + 1), why: [["author"], ["review"], ["mention"]][i % 3] }));
+    await pg.route("**/prs", r => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ on: true, fetched: now, login: "me", items }) }));
+    await openWithKey(pg, pp.url);
+    await pg.waitForSelector(".run[data-sid]", { timeout: 15000 });
+    await pg.keyboard.press("v"); await pg.keyboard.press("v");
+    await pg.waitForFunction(() => document.querySelectorAll("#prsv .prtable tbody tr").length === 9, null, { timeout: 10000 });
+    const cards = await pg.evaluate(() => [...document.querySelectorAll("#prsv .prtable tbody tr")].map(tr => { const r = tr.getBoundingClientRect(), tds = [...tr.children].map(td => td.getBoundingClientRect());
+      const over = tds.some((a, i) => tds.some((c, j) => j > i && a.width && c.width && a.left < c.right - 1 && c.left < a.right - 1 && a.top < c.bottom - 1 && c.top < a.bottom - 1));
+      return { used: Math.round((Math.max(...tds.map(x => x.right)) - r.left) / r.width * 100), h: Math.round(r.height), over, out: tds.some(x => x.right > r.right + 1) }; }));
+    const page = await pg.evaluate(() => [document.documentElement.scrollHeight, document.documentElement.scrollWidth]);
+    check(`1000 ${locale}: プルリクエストのカードは幅を使い（中身が右の端の近くまで）、欄が重ならず、ページが縦に長すぎない`,
+      cards.every(c => c.used >= 85 && !c.over && !c.out) && page[0] < 2400 && page[1] <= 1000, JSON.stringify({ cards, page }));
+    await cctx.close();
+  }
+  // kiroku serve でも、期間と表示の変更はブラウザの履歴に積み（URL の #）、その URL を開き直すと同じ期間と表示から始まり、戻るで前の期間へ（監査 2026-12-12 の L7）
+  { const ph = await ctx.newPage(); await openWithKey(ph, base); await ph.waitForSelector(".run[data-sid]", { timeout: 15000 });
+    const S = () => ph.evaluate(() => ({ h: location.hash, d: key(st.week), v: st.view, rd: document.querySelector("#rd").textContent }));
+    const s0 = await S();
+    await ph.keyboard.press("ArrowLeft"); await ph.keyboard.press("v"); await ph.waitForFunction(() => /view=sum/.test(location.hash), null, { timeout: 5000 }).catch(() => {});
+    const s1 = await S();
+    await ph.reload(); await ph.waitForFunction(() => document.querySelector("#review .stat"), null, { timeout: 15000 });
+    const s2 = await S();
+    await ph.goBack(); await ph.waitForFunction(() => st.view === "cal", null, { timeout: 5000 }).catch(() => {});
+    const s3 = await S();
+    check("kiroku serve でも、期間と表示の変更は URL の # に残り、開き直すと同じ期間と表示、戻るで前の表示へ",
+      s1.h === `#view=sum&mode=week&d=${s1.d}` && s1.d !== s0.d && s2.v === "sum" && s2.d === s1.d && s3.v === "cal" && s3.d === s1.d, JSON.stringify([s0, s1, s2, s3]));
+    await ph.close(); }
   { const pn = await ctx.newPage(); await openWithKey(pn, base); await pn.waitForSelector(".run[data-sid]", { timeout: 15000 });
     check("--prs がなければ、? の一覧の V はカレンダーとサマリーだけ", (await pn.locator("#kview").textContent()) === "Calendar / summary");
     await pn.close(); }

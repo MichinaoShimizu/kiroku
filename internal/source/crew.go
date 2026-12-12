@@ -81,7 +81,10 @@ type CrewInfo struct {
 // <Kiro の場所>/sessions/<bucket>/sess_<UUID>/{session.json,messages.jsonl} に書き（Crew の dashboard/handlers/usage_sessions.py の
 // _kas_transcripts）、会話 ID（session_map の sid）はそのフォルダの名前（sess_ と UUID。session_transfer_layers.py の _KAS_SID_PREFIX）。
 // kiroku は Kiro IDE / CLI (V3) としてクレジットごと読むので、そのセッションがあれば数えない（kasClaim）。
-// Crew 自身も KAS の会話は使用量の行ではなく会話の記録から数える（usage_store.py の _SHARD_COUNTED_PROVIDERS・_shard_counted_harnesses）。
+// Crew 0.15.0 は KAS の会話の数を会話の記録から数える（usage_store.py の _SHARD_COUNTED_HARNESSES は、capabilities.py の
+// writes_crew_readable_transcript が false の backend だけで、kiro と kas は入らない）が、クレジットはどの backend も使用量の行から数える
+// （usage_sessions.py の daily_spend）。KAS の会話の記録にクレジットがあるとは確かめられていないので、V3 のセッションにクレジットが
+// なければ、譲った Crew のセッションのクレジットを V3 のセッションに残す（internal/cli の load.go の kasHandoffCredits）。
 // Claude Code の backend（claude-agent-acp は ACP の会話 ID を Claude Code のセッション ID にする）は、サブエージェントだけ譲る（crewBackendClaim）。
 func (i CrewInfo) yieldClaim() string {
 	if i.Former || i.Sid == "" {
@@ -480,7 +483,7 @@ func crewFilePrivate(path string) bool {
 	defer f.Close()
 	var src io.Reader = f
 	if strings.HasSuffix(path, ".zst") {
-		d, err := core.NewZstdReader(f)
+		d, err := core.NewZstdFileReader(f)
 		if err != nil {
 			return true
 		}
@@ -534,7 +537,7 @@ func crewJSONL(path string, fn func(core.Obj)) error {
 	defer f.Close()
 	var src io.Reader = f
 	if strings.HasSuffix(path, ".zst") {
-		d, err := core.NewZstdReader(f)
+		d, err := core.NewZstdFileReader(f)
 		if err != nil {
 			return err
 		}
@@ -1766,6 +1769,7 @@ func loadCrewUsage(home string, errs *fileErrs) map[string][]crewTurn {
 // Codex では sid がスレッド ID そのものなので、会話キーの今の backend が Codex なら、Crew のセッションごと Codex のセッションに譲る（CrewInfo.yieldClaim）。
 // KAS の engine（"kas"）も会話を Kiro IDE / CLI (V3) の記録として自分で書くが、kiroku がそこから読むのはクレジットだけでトークンはないので、
 // KAS の行のトークンとドル額は足す。クレジットを 2 度数えないよう、会話キーの今の backend が KAS なら Crew のセッションごと V3 のセッションに譲る（kasClaim）。
+// V3 のセッションにクレジットがなければ、譲った Crew の行のクレジットは V3 のセッションに残す（load.go の kasHandoffCredits）。
 //
 // 行の provider は書いたところで意味が違う: 裏方の処理・記憶の整理は本当の backend の名前（llm_helpers.py の _provider_label →
 // providers/acp.py の provider_label。"acp"（kiro-cli）・"claude_code"・"codex"・"kas"・"goose" など）、ダッシュボードとサブエージェントは

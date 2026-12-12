@@ -2,11 +2,11 @@ module github.com/MichinaoShimizu/kiroku
 
 go 1.26.0
 
-toolchain go1.26.12
+toolchain go1.27.5
 
 require (
 	github.com/klauspost/compress v1.20.5
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

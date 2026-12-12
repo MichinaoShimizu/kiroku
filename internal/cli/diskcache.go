@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/gob"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,7 +28,8 @@ import (
 // 読んだときの印（Stamp と Tag）とセッションを残し、次の起動では印が同じ Unit を読み直さない。
 // 履歴の中身（依頼文・応答・パス）が入るので、kiroku が書くほかの履歴のファイルと同じく本人だけが読める
 // （フォルダ 0700、ファイル 0600）。kiroku の実行ファイル・時間帯・--gap・--prices が変わったら使わない。
-// フォルダがシンボリックリンクなら、リンクの先の権限を変えずに書かないため、残さない（core.PrivateDir はリンクをたどらない）。
+// フォルダがシンボリックリンクなら、リンクの先の権限を変えずに書かないため、残さない。確かめたフォルダを開いたまま、その中で
+// 書くので（cacheFolder）、確かめたあとでリンクに入れかえられても、リンクの先には書かない。
 // 中身を出さない会話（Kiro Crew の incognito・temporary）の写しは残さない。--no-cache で使わず、残っていれば消す。
 
 const (
@@ -36,6 +39,9 @@ const (
 	// 塊ごとに読むので、一度にメモリに置くのは読み終えたセッションと、並べて読んでいる数個の塊だけ。
 	diskCacheMax = int64(4 << 30)
 )
+
+// cacheWriteSwap はテストだけが使う（フォルダを確かめたあと、書く前にフォルダを入れかえる）。
+var cacheWriteSwap func(dir string)
 
 // diskCacheEvery は書き直す間隔の下限（エージェントが動いている間は数秒ごとに読み直すので、そのたびには書かない）。
 var diskCacheEvery = 30 * time.Second
@@ -78,33 +84,40 @@ var errLinkedCache = errors.New("is a symbolic link")
 // errNotMine は、キャッシュのフォルダやファイルの持ち主がほかの人のとき（unix。root で動かしても、ほかの人が置いたものを使わない）。
 var errNotMine = errors.New("belongs to another user")
 
-// cacheFolder は dir を作り、本人だけが開けるようにする。シンボリックリンク・ほかの人のフォルダなら何もせずにエラー。
-func cacheFolder(dir string) error {
+// cacheFolder は dir を作り、本人だけが開けるようにして、そのフォルダを os.Root として返す（閉じるのは呼んだ側）。
+// シンボリックリンク・ほかの人のフォルダなら何もせずにエラー。確かめたフォルダを開いたまま、権限の変更も書き込みも
+// その中で（Root に対して）するので、確かめたあとでフォルダがリンクに入れかえられても（スティッキービットのない
+// 分け合う KIROKU_CACHE_DIR の下など）、リンクの先の権限は変えず、そこには書かない。
+func cacheFolder(dir string) (*os.Root, error) {
 	if fi, err := os.Lstat(dir); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s %w", dir, errLinkedCache)
+			return nil, fmt.Errorf("%s %w", dir, errLinkedCache)
 		}
-		if !ownedByMe(fi) { // 権限を変える前に
-			return fmt.Errorf("%s %w", dir, errNotMine)
+		if !ownedByMe(fi) { // 作る前・開く前に
+			return nil, fmt.Errorf("%s %w", dir, errNotMine)
 		}
 	}
-	if err := core.PrivateDir(dir); err != nil {
-		return err
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
 	}
-	fi, err := os.Lstat(dir)
+	r, fi, err := core.OpenDirNoLink(dir)
+	if errors.Is(err, core.ErrLink) {
+		return nil, fmt.Errorf("%s %w", dir, errLinkedCache)
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s %w", dir, errLinkedCache)
+	if !ownedByMe(fi) { // 権限を変える前に（開いたフォルダの持ち主）
+		r.Close()
+		return nil, fmt.Errorf("%s %w", dir, errNotMine)
 	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%s is not a folder", dir)
+	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
+		if err := r.Chmod(".", 0o700); err != nil {
+			r.Close()
+			return nil, err
+		}
 	}
-	if !ownedByMe(fi) {
-		return fmt.Errorf("%s %w", dir, errNotMine)
-	}
-	return nil
+	return r, nil
 }
 
 // legacyKind は、前の場所の serve-cache（legacyCacheFile）が何か: ふつうのファイルなら読んでよく、消してよい。
@@ -247,12 +260,13 @@ func openDiskCache(dir string, gap int, prices string, keep map[string]bool, log
 		build += "+" + hex.EncodeToString(h[:])
 	}
 	// 時間帯のない時刻はローカル時刻として読むので、時間帯が変わったら使わない
-	zone, off := time.Now().Zone()
-	build += fmt.Sprintf("+tz=%s/%s/%d", os.Getenv("TZ"), zone, off)
+	build += "+tz=" + os.Getenv("TZ") + "/" + zoneKey(time.Local, time.Now())
 	if _, err := os.Lstat(dir); err == nil { // 前からあって、ほかの人も開けるフォルダも自分だけにする（書かないときも）
-		if err := cacheFolder(dir); err != nil {
+		r, err := cacheFolder(dir)
+		if err != nil {
 			return notSaving(err.Error())
 		}
+		r.Close()
 	}
 	d := &diskCache{path: filepath.Join(dir, diskCacheFile), build: build, legacy: legacyCacheFile(dir), keep: keep, logf: logf, gap: gap}
 	for _, p := range []string{d.path, d.legacy} { // 書いている途中で止まった残り
@@ -280,13 +294,8 @@ func openDiskCache(dir string, gap int, prices string, keep map[string]bool, log
 	return d
 }
 
-// read はファイルを塊ごとに読み、Source ごとの結果にする。読めない塊・形の合わない Unit は捨てる（読み直す）。
-// 終わりの印まで読めなかったファイルは使わない。
-func (d *diskCache) read() (map[string]*sourceCache, map[string]map[string][]byte, error) {
-	return d.readFile(d.path)
-}
-
-// readFile は read と同じことを path から読む（前の場所の serve-cache も読むため）。
+// readFile はファイルを塊ごとに読み、Source ごとの結果にする。読めない塊・形の合わない Unit は捨てる（読み直す）。
+// 終わりの印まで読めなかったファイルは使わない。前の場所の serve-cache も読むので、場所を受け取る。
 // シンボリックリンクはたどらず、unix ではほかの人が開ける・ほかの人のファイルは使わない。
 func (d *diskCache) readFile(path string) (map[string]*sourceCache, map[string]map[string][]byte, error) {
 	f, err := core.OpenRegularNoLink(path)
@@ -536,27 +545,24 @@ func (d *diskCache) save(snap func() (*diskFile, error)) {
 	}()
 }
 
-// wait は、裏で書いているものが終わるのを待つ（テスト用）。
-func (d *diskCache) wait() {
-	if d != nil {
-		d.wg.Wait()
-	}
-}
-
 // write はファイルを置きかえる（同じフォルダに書いてから名前を変えるので、途中で止まっても前のものが残る）。
 // 塊は CPU の数ずつ並べて gob にして順に書くので、一度にメモリに置くのはその数の塊だけ。
 // 書いている間に remove されたら（gen が変わったら）置きかえない。
 func (d *diskCache) write(df *diskFile, gen int) error {
 	dir := filepath.Dir(d.path)
-	if err := cacheFolder(dir); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, diskCacheFile+".*.tmp") // 0600
+	r, err := cacheFolder(dir)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
-	defer os.Remove(name) // 名前を変えたあとは何もしない
+	defer r.Close()
+	if cacheWriteSwap != nil {
+		cacheWriteSwap(dir)
+	}
+	tmp, name, err := createTempIn(r, diskCacheFile+".*.tmp") // 0600。確かめたフォルダ（r）の中に
+	if err != nil {
+		return err
+	}
+	defer r.Remove(name) // 名前を変えたあとは何もしない
 	fail := func(err error) error {
 		tmp.Close()
 		return err
@@ -605,7 +611,7 @@ func (d *diskCache) write(df *diskFile, gen int) error {
 	if d.gen != gen {
 		return nil
 	}
-	if err := os.Rename(name, d.path); err != nil {
+	if err := r.Rename(name, diskCacheFile); err != nil {
 		return err
 	}
 	// 前の場所の写しは、新しい場所に書けたら消す（ふつうのファイルかリンクそのものだけ）。消せなくても書けてはいるので、別に知らせる（1 回だけ）
@@ -624,11 +630,11 @@ func (d *diskCache) remove() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.gen++
-	if linkedFolder(filepath.Dir(d.path)) { // あとからリンクにされたフォルダの先は消さない（そこには書いていない）
+	if err := removeIn(filepath.Dir(d.path)); errors.Is(err, errLinkedCache) { // あとからリンクにされたフォルダの先は消さない（そこには書いていない）
 		if d.logf != nil {
 			d.logf("could not delete the cache of history (%s)\n", termMsg(filepath.Dir(d.path)+" "+errLinkedCache.Error()))
 		}
-	} else if err := os.Remove(d.path); err != nil && !errors.Is(err, os.ErrNotExist) && d.logf != nil {
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) && d.logf != nil {
 		d.logf("could not delete the cache of history (%s)\n", termMsg(err.Error()))
 	}
 	if _, err := removeLegacy(d.legacy); err != nil && d.logf != nil {
@@ -650,10 +656,10 @@ func removeDiskCache() (bool, error) {
 	if err != nil {
 		return removed, err
 	}
-	if linkedFolder(dir) { // リンクの先は kiroku が書いた場所ではない（cacheFolder が書かない）ので、たどって消さない
+	err = removeIn(dir)
+	if errors.Is(err, errLinkedCache) { // リンクの先は kiroku が書いた場所ではない（cacheFolder が書かない）ので、たどって消さない
 		return removed, fmt.Errorf("%s %w; not deleting anything through it", dir, errLinkedCache)
 	}
-	err = os.Remove(filepath.Join(dir, diskCacheFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return removed, nil
 	}
@@ -663,10 +669,33 @@ func removeDiskCache() (bool, error) {
 	return true, nil
 }
 
-// linkedFolder は、dir がシンボリックリンクか。
-func linkedFolder(dir string) bool {
-	fi, err := os.Lstat(dir)
-	return err == nil && fi.Mode()&os.ModeSymlink != 0
+// createTempIn は、r の中に pattern（* を乱数に置きかえる）の名前で、新しいファイルを 0600 で作る。名前は r の中での名前。
+func createTempIn(r *os.Root, pattern string) (*os.File, string, error) {
+	for range 100 {
+		b := make([]byte, 8)
+		rand.Read(b)
+		name := strings.Replace(pattern, "*", hex.EncodeToString(b), 1)
+		f, err := r.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		return f, name, err
+	}
+	return nil, "", errors.New("could not create a temporary file in the cache folder")
+}
+
+// removeIn は、フォルダ dir の中の serve-cache を消す。dir がシンボリックリンクなら（確かめてから消すまでの間に
+// 入れかえられても）、リンクの先では消さずに errLinkedCache。
+func removeIn(dir string) error {
+	r, _, err := core.OpenDirNoLink(dir)
+	if errors.Is(err, core.ErrLink) {
+		return errLinkedCache
+	}
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.Remove(diskCacheFile)
 }
 
 // emptyMarks は v の中の、gob が送らずに nil に戻すもの（空の nil ではないスライスとマップ、ゼロの値を指すポインタ）の場所を
@@ -761,4 +790,26 @@ func restoreEmpty(root reflect.Value, marks [][]int) bool {
 		}
 	}
 	return true
+}
+
+// zoneKey は、時間帯の決まり（2000 年から 2 年先までの、切り替わりの時刻とそのときの UTC からのずれ）の指紋。
+// 今の略称とずれだけでは、冬の Denver と Phoenix（どちらも MST、-7 時間）のように夏の決まりが違う時間帯を
+// 同じとみなし、ほかの時間帯で読んだ時刻をそのまま使ってしまう。略称は入れない（同じ決まりの London と Lisbon は同じ）。
+func zoneKey(loc *time.Location, now time.Time) string {
+	h := sha256.New()
+	t, end := time.Date(2000, 1, 1, 0, 0, 0, 0, loc), now.AddDate(2, 0, 0)
+	for i := 0; i < 200 && t.Before(end); i++ { // 年に 2 回の切り替えで 60 回ほど。決まりがおかしくても止まるように上限を置く
+		_, off := t.Zone()
+		start, next := t.ZoneBounds()
+		var s int64
+		if !start.IsZero() {
+			s = start.Unix()
+		}
+		fmt.Fprintf(h, "%d/%d;", s, off)
+		if next.IsZero() || !next.After(t) {
+			break
+		}
+		t = next
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }

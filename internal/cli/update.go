@@ -294,10 +294,6 @@ func selfUpdate(client *http.Client, tag, goos, goarch, exe string) error {
 	return replaceExe(exe, body)
 }
 
-func fetch(client *http.Client, url string) ([]byte, error) {
-	return fetchShow(client, url, nil)
-}
-
 // httpError は、GitHub が 200 以外を返したときのエラー。404 だけ言い方を変えるため、状態の番号を持つ。
 type httpError struct {
 	code   int

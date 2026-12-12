@@ -304,3 +304,60 @@ func TestRunWritesOnlyChanges(t *testing.T) {
 		t.Error("失敗したのに書いた")
 	}
 }
+
+// 2026-12 から、Flex の表は「### Batch pricing data」の節の中の「#### Flex」にある。前は「### Flex pricing data」だけを探していて、
+// 見つからないと Flex の節を黙って落としていた（料金表から Flex を消すように求められ、Flex のセッションが Standard の料金になるところだった）
+func TestParseOpenAIFlexUnderBatch(t *testing.T) {
+	flex := "#### Flex\n\n| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |\n" +
+		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n" +
+		"| gpt-9-sol | $1.00 | $5.00 | $0.10 | $1.25 | $2.50 | $2.00 | $7.50 | $0.20 | $2.50 | $5.00 |\n\nFast\n\n### Fast pricing data"
+	page := strings.Replace(openaiPage, "Fast\n\n### Fast pricing data", flex, 1)
+	if page == openaiPage {
+		t.Fatal("the test page has no Fast heading to put Flex before")
+	}
+	got, err := parseOpenAI(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "\n### Flex\n") || !strings.Contains(got, "| gpt-9-sol | 1 | 0.1 | 1.25 | 5 | 2 | 0.2 | 2.5 | 7.5 |") {
+		t.Errorf("no Flex section from #### Flex under Batch:\n%s", got)
+	}
+	// 「#### Flex」が Batch の節の外にあるだけなら読まない
+	outside := strings.Replace(openaiPage, "Fast\n\n### Fast pricing data", "Fast\n\n### Fast pricing data", 1) + "\n#### Flex\n"
+	if got, err := parseOpenAI(outside); err != nil || strings.Contains(got, "### Flex") {
+		t.Errorf("read a #### Flex outside the Batch section: %v\n%s", err, got)
+	}
+}
+
+// 2026-12 から、Ultrafast の表に期間限定の料金が入り、表の下の注記が期間と、その後の定価（Standard の何倍か）を言う。
+// 料金表は日付を持たないので、注記の言う定価で控える（過去の推定費用を変えない）。注記の形が違えば推測せずに失敗する
+func TestParseOpenAIPromotionNote(t *testing.T) {
+	promoRow := "| gpt-9-sol | $6.00 | $30.00 | $0.30 | $7.50 | $15.00 | $12.00 | $45.00 | $0.60 | $15.00 | $30.00 |"
+	listRow := "| gpt-9-sol | $12.00 | $60.00 | $0.60 | $15.00 | $30.00 | $24.00 | $90.00 | $1.20 | $30.00 | $60.00 |"
+	note := "Promotional Ultrafast pricing for GPT-9 Sol ends February 28, 2027 (Pacific time). Starting March 1, Ultrafast costs 6× the Standard rate for these models."
+	page := strings.Replace(openaiPage, listRow, promoRow, 1)
+	if page == openaiPage {
+		t.Fatal("the test page has no Ultrafast row for gpt-9-sol")
+	}
+	page = strings.Replace(page, "For GPT-9.2 Sol, Ultrafast costs", note+"\n\nFor GPT-9.2 Sol, Ultrafast costs", 1)
+	got, err := parseOpenAI(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "| gpt-9-sol | 12 | 1.2 | 15 | 60 | 24 | 2.4 | 30 | 90 |") || strings.Contains(got, "| gpt-9-sol | 6 |") {
+		t.Errorf("the promoted model is not at 6× the standard rates:\n%s", got)
+	}
+	if !strings.Contains(got, "gpt-9-sol: 6× the standard rates (the list price). The page shows promotional rates until February 28, 2027 (Pacific time).") {
+		t.Errorf("no note on the promoted model:\n%s", got)
+	}
+	// 形の違う注記・表にないモデルの注記は失敗
+	for _, bad := range []string{
+		"Promotional Ultrafast pricing for some models ends soon.",
+		strings.Replace(note, "GPT-9 Sol", "GPT-7 Sol", 1),
+	} {
+		p := strings.Replace(page, note, bad, 1)
+		if _, err := parseOpenAI(p); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

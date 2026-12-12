@@ -16,7 +16,7 @@ function go(n){
   else if (st.mode === "month") st.month = new Date(st.month.getFullYear(), st.month.getMonth()+n, 1);
   else st.week = addDays(st.week, 7*n);
   const was = document.activeElement, inCal = !!was?.closest?.("#tl");
-  st.sel = null; st.back = []; st.backTop = []; st.animate = true; $("#toast").classList.remove("on"); render(); scrollToWork();
+  st.sel = null; st.back = []; st.backTop = []; st.animate = true; $("#toast").classList.remove("on"); render(); scrollToWork(); navPush();
   if (inCal) keepCalFocus(n);
   else if (was && was !== document.body && (!was.isConnected || document.activeElement === document.body)) focusPeriod(); } // 描き直しで消えたら、期間の見出しへ
 function focusPeriod(){ const l = $(".wk .lbl"); if (!l) return; l.tabIndex = -1; l.focus({preventScroll: true}); }
@@ -30,12 +30,12 @@ function keepCalFocus(n){ // カレンダーの中にいたまま期間を移っ
 function setMode(m){ if (m === "month" && META.scope && META.scope.mode === "week") return; // 週だけのファイルの月表示は、1 か月ぶんに見えて紛らわしい
   if (m === "month" && st.mode !== "month") st.month = monthOf(addDays(st.week, 3));
   if (m === "week" && st.mode === "month" && monthOf(st.week).getTime() !== st.month.getTime()) st.week = mondayOf(st.month);
-  st.mode = m; st.sel = null; st.animate = true; render(); scrollToWork(); }
+  st.mode = m; st.sel = null; st.animate = true; render(); scrollToWork(); navPush(); }
 document.querySelectorAll("#mode button[data-v]").forEach(b => b.onclick = e => { setMode(b.dataset.v); if (e.detail) b.blur(); }); // マウスで押したら、フォーカスを外す（←→ で期間を動かせるように）
 /* 表示：カレンダーかサマリー。広い画面ではページ全体を画面に固定し、選んだほうだけが中でスクロールする（ページとカレンダーの二重のスクロールをなくす） */
 function showView(){ document.body.dataset.view = st.view;
   document.querySelectorAll("#view button[data-v]").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === st.view)); }
-function setView(v, focus){ if (v === st.view) return; st.view = v; showView();
+function setView(v, focus){ if (v === st.view) return; st.view = v; showView(); navPush();
   const m = $("main"); if (m) m.scrollTop = 0; if (v === "cal") scrollToWork(); else if (v === "prs") prsShow(); else skBack($("#review")); // サンキーの名前の札は、見えているときにしか測れない（隠れたまま描いたサマリーを開いたときに敷く）
   if (focus && v === "sum"){ const r = $("#review"); r.tabIndex = -1; r.focus({preventScroll: true}); } }
 document.querySelectorAll("#view button[data-v]").forEach(b => b.onclick = e => { setView(b.dataset.v); if (e.detail) b.blur(); });
@@ -70,11 +70,36 @@ try { if (history.state && history.state.kiroku === "drawer") history.replaceSta
 function histOpen(){ if (hist.pushed) return; try { history.pushState({kiroku: "drawer"}, ""); hist.pushed = true; } catch(e){} }
 function histClose(){ if (!hist.pushed) return; hist.pushed = false; hist.skip = true; history.back(); }
 addEventListener("popstate", () => {
-  if (hist.skip){ hist.skip = false; return; } // 自分で消した分
-  if (!hist.pushed) return;
-  hist.pushed = false;
-  if (!st.sel) return;
-  if (st.back.length){ backStep(); histOpen(); } else select(null); });
+  if (hist.skip){ hist.skip = false; if (navWait){ navWait = false; navPush(); } else navReplace(); return; } // 自分で消した分（詳細の中で別の週のセッションへ移っていたら、URL をいまの週に。消すあいだに期間を変えていたら、ここで積む）
+  if (hist.pushed){ hist.pushed = false;
+    if (st.sel){ if (st.back.length){ backStep(); histOpen(); } else select(null); }
+    navReplace(); return; }
+  navApply(location.hash); }); // 表示・期間の履歴（navPush で積んだもの）へ戻った・進んだ
+/* 表示（カレンダー・サマリー・プルリクエスト）・週と月・期間を変えるたびに、ブラウザの履歴を 1 つ積む（#view=sum&mode=week&d=2026-12-07）。
+   戻るで前の表示・期間に戻り（kiroku から出てしまわない）、その URL を開き直すと同じ表示・期間から始まる。HTML のファイル（file://）でも kiroku serve でも同じ。
+   1 回の操作で 1 つだけ（キーを押したままの繰り返しは、積まずに今のものを書きかえる）。詳細を開いているあいだは、詳細の分を書きかえる */
+let NAV0 = "", navQuiet = 0, navRep = false, navWait = false;
+function navHash(){ return `view=${st.view}&mode=${st.mode}&d=${key(st.mode === "month" ? st.month : st.week)}`; }
+function navPush(){ if (navQuiet) return; if (hist.skip){ navWait = true; return; } // 詳細の分を消している途中（history.back() の最中）は、消し終えてから積む
+  const h = "#" + navHash(); if (location.hash === h) return;
+  try { if (hist.pushed || navRep) history.replaceState(history.state, "", h); else history.pushState(null, "", h); } catch(e){} }
+function navReplace(){ const h = "#" + navHash(); if (location.hash === h) return; try { history.replaceState(history.state, "", h); } catch(e){} }
+// navParse は #… を読む。形の合わないもの・知らない表示は null（URL は誰でも書けるので、決まった値と日付の形だけを受け取る）
+function navParse(h){ let q; try { q = new URLSearchParams(String(h || "").replace(/^#/, "")); } catch(e){ return null; }
+  const v = q.get("view"), m = q.get("mode"), d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(q.get("d") || "");
+  if (!["cal", "sum", "prs"].includes(v) || !["week", "month"].includes(m) || !d) return null;
+  const at = new Date(+d[1], +d[2] - 1, +d[3]); if (isNaN(at) || at.getMonth() !== +d[2] - 1) return null;
+  return {view: v === "prs" && !prsOn() ? "cal" : v, mode: m === "month" && META.scope && META.scope.mode === "week" ? "week" : m, at}; }
+// navSet は、読んだ表示・期間を st に入れる（行ける範囲の外の期間は、端に寄せる）。描くのは呼ぶ側
+function navSet(o){ st.mode = o.mode;
+  if (o.mode === "month") st.month = monthOf(o.at); else st.week = mondayOf(o.at);
+  const {lo, hi} = navEnds(), cur = o.mode === "month" ? "month" : "week";
+  if (hi && st[cur] > hi) st[cur] = hi; if (lo && st[cur] < lo) st[cur] = lo; }
+// navApply は、戻る・進むで来た履歴の表示・期間に描き直す（履歴は積まない）。#… のない最初の履歴は、開いたときの表示・期間に
+function navApply(h){ const o = navParse(h) || navParse(NAV0); if (!o) return;
+  navQuiet++;
+  try { navSet(o); st.sel = null; st.back = []; st.backTop = []; st.animate = true; $("#toast").classList.remove("on"); render(); scrollToWork(); setView(o.view); }
+  finally { navQuiet--; } }
 // ←→ を自分で使う部品（入力欄・選択・切り替えのボタン群など）と検索結果（↑↓ で動く）にいるときは、週を動かさない
 const ARROW_OWN = "input, select, textarea, [contenteditable], #sres, .segc, [role=group], [role=radiogroup], [role=tablist], [role=listbox], [role=slider], [role=menu]";
 document.addEventListener("keydown", e => {
@@ -90,7 +115,7 @@ document.addEventListener("keydown", e => {
   if (k === "ArrowLeft" || k === "ArrowRight"){ // 詳細を開いているあいだは前後のセッションへ（週は動かさない。閉じて別の週へ飛ぶと、どこにいるかわからなくなる）
     if (e.target.closest?.(ARROW_OWN)) return;
     if (st.sel){ if (ses){ e.preventDefault(); const n = sesNeighbors(ses.id); goSession(k === "ArrowLeft" ? n.prev : n.next); } return; }
-    go(k === "ArrowLeft" ? -1 : 1); }
+    navRep = e.repeat; try { go(k === "ArrowLeft" ? -1 : 1); } finally { navRep = false; } }
   else if (st.sel && ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(k) && !e.target.closest?.(ARROW_OWN) && !(k === " " && e.target.closest?.("button, a, summary"))){ // スペースは、ボタンの上では押す動きのまま // 詳細の中をキーでスクロール
     const P = $("#panel"), step = k === "ArrowUp" || k === "ArrowDown" ? 64 : P.clientHeight * 0.85;
     e.preventDefault(); if (k === "Home") P.scrollTop = 0; else if (k === "End") P.scrollTop = P.scrollHeight; else P.scrollBy({top: (k === "ArrowUp" || k === "PageUp" ? -1 : 1) * step}); }

@@ -67,7 +67,8 @@ func TestCodeEditsOriginNoLink(t *testing.T) {
 	}
 }
 
-// 印（thread_settings_applied）のない Codex のフォークでは、CodeEdits は印を待つ間、使う行（ツールの呼び出しと結果）だけを置く。
+// 印（thread_settings_applied）のない Codex のフォークでは、CodeEdits は印を待つ間、使う行（ツールの呼び出しと結果）だけを置く
+// （session_meta の時刻より前の行は、印が来ても来なくても数えないので置かない）。
 // 読み終えたら、これまでどおり session_meta の時刻より前の行を除いて数える。
 func TestCodeEditsCodexForkBuffersOnlyEdits(t *testing.T) {
 	lines := []string{
@@ -94,8 +95,8 @@ func TestCodeEditsCodexForkBuffersOnlyEdits(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(cf.copied) != 2 {
-		t.Errorf("buffered %d lines while waiting for the marker, want 2 (only the tool calls)", len(cf.copied))
+	if len(cf.copied) != 1 {
+		t.Errorf("buffered %d lines while waiting for the marker, want 1 (only the tool call not before session_meta)", len(cf.copied))
 	}
 	es, _, err := CodeEdits(p)
 	if got := strings.Join(editFiles(es), ","); err != nil || got != "fork.go" {

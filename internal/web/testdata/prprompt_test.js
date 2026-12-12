@@ -1,6 +1,6 @@
 // prTasks・prPrompt・prFlow・prAge・prSteps・prOrder: 自分に関係する PR（kiroku serve --prs）の、指示ごとのプロンプトと、マージまでの流れのどこで止まっているか。
 // プロンプトに入れるのは形を確かめた URL と kiroku が見た状況だけで、GitHub から来た題名・名前（ほかの人が書ける）は入れない。
-const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), inEnglish = f => f(), isJA = () => false, LSEP = () => ", ", md = () => "Fri, Nov 27", hm = () => "10:04", utcOff = () => "UTC+09:00", t = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => v && k in v ? String(v[k]) : m);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), inEnglish = f => f(), isJA = () => globalThis.JA_TEST === true, LSEP = () => ", ", md = () => "Fri, Nov 27", hm = () => "10:04", utcOff = () => "UTC+09:00", t = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => v && k in v ? String(v[k]) : m);
 let bad = 0;
 const eq = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) { console.error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); bad++; } };
 const has = (what, s, wants, nots = []) => { for (const w of wants) if (!s.includes(w)) { console.error(`${what} lacks ${JSON.stringify(w)}:\n${s}`); bad++; }
@@ -77,4 +77,8 @@ eq("age 47h", prAge(T0, T0 + 47 * 3600), "47h");
 eq("age days", prAge(T0, T0 + 3 * 86400 + 100), "3d");
 eq("age unknown", prAge(0, T0), "");
 eq("age future", prAge(T0 + 10, T0), "");
+// 日本語では、段の名前のあとは全角の「：」（kv と同じ）
+globalThis.JA_TEST = true;
+has("steps text ja", prSteps({checks: "failing"}, prFlow({checks: "failing"})).text, ["Draft：done, Checks：needs a fix"], ["Draft: "]);
+globalThis.JA_TEST = false;
 if (bad) process.exit(1);

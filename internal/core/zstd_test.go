@@ -29,6 +29,7 @@ func writeZst(t *testing.T, path, text string) {
 }
 
 // 小さくても大きくふくらむ .zst（展開爆弾）は、MaxZstd でほどくのをやめ、黙って切らずにエラーを返す（読めないファイルとして出る）。
+// そのファイルからは何も読まない。
 // 上限ちょうどまでのファイルは最後まで読む。
 func TestReadJSONLZstdBomb(t *testing.T) {
 	old := MaxZstd
@@ -48,8 +49,9 @@ func TestReadJSONLZstdBomb(t *testing.T) {
 	if !errors.Is(err, ErrZstdTooLarge) || !strings.Contains(err.Error(), "decompressed size exceeds the limit of 1 MiB") {
 		t.Errorf("err = %v, want ErrZstdTooLarge", err)
 	}
-	if max := int(MaxZstd) / len(line); n == 0 || n > max {
-		t.Errorf("読んだ行 = %d, want 上限までの 1〜%d 行", n, max)
+	// 上限を超えるファイルからは 1 行も読まない（前は上限までの行を読んで画面に出し、展開爆弾で何 GiB も使っていた）
+	if n != 0 {
+		t.Errorf("読んだ行 = %d, want 0", n)
 	}
 
 	// 上限ちょうどの大きさは最後まで読む

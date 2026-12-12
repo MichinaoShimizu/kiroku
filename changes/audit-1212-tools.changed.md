@@ -1,0 +1,1 @@
+- Release builds now use Go 1.27.5 instead of Go 1.26.12, so they stay on a supported Go release when Go 1.28 ships. Building from source still needs Go 1.26 or later

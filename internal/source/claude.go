@@ -522,10 +522,11 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 		c.Units() // 元の会話のファイルの一覧を作る（ふつうは Load や kiroku serve が先に Units を呼んでいる）
 	}
 	origins := &originCheck{o: &c.orig, sets: map[string][]map[uint64]struct{}{}, found: map[string]bool{}, stamps: map[string]string{}}
-	var branchAt *float64 // 数えなかった（元の会話にあった）写した行のいちばん遅い時刻（会話を分けた時刻）
-	var version string    // いちばん新しい行を書いた Claude Code の版（行の version）
-	var versionT float64  // その行の時刻
-	var fm core.Format    // 形の手がかり（kiroku serve --check の「Format check」）
+	var branchAt *float64         // 数えなかった（元の会話にあった）写した行のいちばん遅い時刻（会話を分けた時刻）
+	var version string            // いちばん新しい行を書いた Claude Code の版（行の version）
+	var versionT float64          // その行の時刻
+	var fm core.Format            // 形の手がかり（kiroku serve --check の「Format check」）
+	userSeen := map[string]bool{} // 依頼に数えた user の行の uuid
 	readErr := fileErr(path, core.ReadJSONLBad(path, func(e core.Obj) {
 		typ := core.Str(e["type"])
 		if !claudeKinds[typ] {
@@ -658,7 +659,14 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			s.InjectAll(t, "meta", core.TextOf(msg["content"])) // スラッシュコマンドが展開した中身や、Claude Code が足した説明
 		}
 		if typ == "user" && !meta && !sidechain && !compact {
-			s.Prompt(t, core.TextOf(msg["content"]))
+			// Claude Code 2.1.339 は、間をおいたあとの最初の依頼を 2 度送ることがあり、同じ行（同じ uuid）が 2 度書かれる。
+			// 同じファイルで前に見た uuid の行は依頼に数えない（ツールの結果は下でそのまま読む。同じ結果は 1 度しか数えない）
+			if id := core.Str(e["uuid"]); id == "" || !userSeen[id] {
+				if id != "" {
+					userSeen[id] = true
+				}
+				s.Prompt(t, core.TextOf(msg["content"]))
+			}
 			for _, b := range core.List(msg["content"]) {
 				bm := core.Map(b)
 				s.Outputs = append(s.Outputs, pending.result(bm, e, t)...)
