@@ -356,7 +356,8 @@ var (
 	// サービスティアの表の下の、期間限定の料金の注記（2026-12 から。表のほうに期間限定の料金が入る）:
 	// "Promotional Ultrafast pricing for GPT-6.2 Astra and Sol ends February 28, 2027 (Pacific time). Starting March 1, Ultrafast costs 6× the Standard rate for these models."
 	// 名前は "GPT-<版> <名前>" と、同じ版の "and <名前>"。この形でなければ推測せずに失敗する
-	openaiPromo = regexp.MustCompile(`^Promotional (\w+) pricing for GPT-(\d+(?:\.\d+)?) ([A-Z][a-z]+)((?:,? and [A-Z][a-z]+|, [A-Z][a-z]+)*) ends ([^.]+)\. Starting ([^,]+), \w+ costs (\d+)× the Standard rate for these models\.$`)
+	openaiPromoName = regexp.MustCompile(`[A-Z][a-z]+`)
+	openaiPromo     = regexp.MustCompile(`^Promotional (\w+) pricing for GPT-(\d+(?:\.\d+)?) ([A-Z][a-z]+)((?:,? and [A-Z][a-z]+|, [A-Z][a-z]+)*) ends ([^.]+)\. Starting ([^,]+), \w+ costs (\d+)× the Standard rate for these models\.$`)
 )
 
 // openaiTiers は、Standard のほかに読むサービスティアの表（見出し → 控えの節の名前）。Codex の service_tier で選ぶ料金で、
@@ -822,10 +823,7 @@ func openaiPromoList(lines []string, hd int, tier string, std, tierRows map[stri
 		if m == nil || m[1] != tier {
 			return fmt.Errorf("%s: unexpected promotion note %q", tier, l)
 		}
-		ver, names := m[2], []string{m[3]}
-		for _, n := range regexp.MustCompile(`[A-Z][a-z]+`).FindAllString(m[4], -1) {
-			names = append(names, n)
-		}
+		ver, names := m[2], append([]string{m[3]}, openaiPromoName.FindAllString(m[4], -1)...)
 		mult, err := strconv.Atoi(m[7])
 		if err != nil || mult < 1 || mult > 100 {
 			return fmt.Errorf("%s: unexpected multiplier in %q", tier, l)
