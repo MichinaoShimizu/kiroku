@@ -2076,3 +2076,48 @@ func TestKiroDetailUsesViewTerms(t *testing.T) {
 		t.Errorf("Detail() = %s", d)
 	}
 }
+
+// crewEchoRow は Python の「not row.get("variants")」と同じく、空の値（None・[]・{}・""・False・0）だけを variants が「ない」とする。
+// 中身のある variants・meta.file_changes のある行、文でない content、assistant でない行、後ろに文が続く行は穴埋めの行ではない。
+func TestCrewEchoRowVariants(t *testing.T) {
+	const echo = "(No assistant response was recorded for the preceding turn.)"
+	row := func(text string) core.Obj {
+		var e core.Obj
+		if err := json.Unmarshal([]byte(text), &e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	base := `"role": "assistant", "content": "` + echo + `"`
+	cases := []struct {
+		name, row string
+		want      bool
+	}{
+		{"no variants", `{` + base + `}`, true},
+		{"null", `{` + base + `, "variants": null}`, true},
+		{"empty list", `{` + base + `, "variants": []}`, true},
+		{"list", `{` + base + `, "variants": ["a"]}`, false},
+		{"empty map", `{` + base + `, "variants": {}}`, true},
+		{"map", `{` + base + `, "variants": {"a": 1}}`, false},
+		{"empty string", `{` + base + `, "variants": ""}`, true},
+		{"string", `{` + base + `, "variants": "a"}`, false},
+		{"false", `{` + base + `, "variants": false}`, true},
+		{"true", `{` + base + `, "variants": true}`, false},
+		{"zero", `{` + base + `, "variants": 0}`, true},
+		{"number", `{` + base + `, "variants": 2}`, false},
+		{"file changes", `{` + base + `, "meta": {"file_changes": [{"path": "a.go"}]}}`, false},
+		{"empty file changes", `{` + base + `, "meta": {"file_changes": []}}`, true},
+		{"text after", `{"role": "assistant", "content": "` + echo + ` Done."}`, false},
+		{"not text", `{"role": "assistant", "content": [{"type": "text", "text": "` + echo + `"}]}`, false},
+		{"user", `{"role": "user", "content": "` + echo + `"}`, false},
+	}
+	for _, c := range cases {
+		if got := crewEchoRow(row(c.row)); got != c.want {
+			t.Errorf("%s: crewEchoRow = %v, want %v", c.name, got, c.want)
+		}
+	}
+	// JSON から読んだのではない型（int など）の variants は、中身があるかわからないので穴埋めの行としない
+	if crewEchoRow(core.Obj{"role": "assistant", "content": echo, "variants": 0}) {
+		t.Error("variants of another type: crewEchoRow = true, want false")
+	}
+}

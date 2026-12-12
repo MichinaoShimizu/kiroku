@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -145,5 +146,47 @@ func TestKiroLegacyHomeOption(t *testing.T) {
 	}
 	if got := legacyOf("--kiro-home", filepath.Join(h, "work")); len(got) != 2 || got[0] != "" || got[1] != "" {
 		t.Errorf("--kiro-home を $KIRO_HOME と同じ場所で: legacy = %q, want なし", got)
+	}
+}
+
+// Kiro Crew の KAS の会話（session_map の provider "kas"）は、Kiro IDE / CLI (V3) のセッションに譲る（Yield）。
+// Crew 0.15.0 は KAS のクレジットを使用量の行から数え（usage_store.py の _RECORD_KEEPING_HARNESSES）、KAS の会話の記録には
+// クレジットがないことがあるので、V3 のセッションにクレジットがなければ、譲った Crew の行のクレジットを V3 のセッションに残す。
+// V3 のセッションにクレジットがあれば、同じターンのものなので足さない。
+func TestKiroCrewKASHandoffKeepsCredits(t *testing.T) {
+	old := logw
+	logw = io.Discard
+	defer func() { logw = old }()
+	const sid = "sess_0b7c1e2a-3333-4c1d-9a0e-00000000a003"
+	usage := `{"timestamp": "2026-11-24T10:00:31Z", "payload": {"type": "usage_summary", "promptTurnSummaries": [{"usage": 2, "unit": "credit"}]}}` + "\n"
+	for name, tc := range map[string]struct {
+		transcript string
+		want       float64
+	}{
+		"V3 without credits": {v3Prompt("2026-11-24T10:00:01Z", "Fix the parser"), 2.5},
+		"V3 with credits":    {v3Prompt("2026-11-24T10:00:01Z", "Fix the parser") + usage, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			row := `{"_type": "tokens", "ts": "2026-11-24T10:00:31+00:00", "slot": "dashboard:chat-1-100", "provider": "acp", "harness": "kas", "acp_session_id": "` + sid + `", "model": "claude-sonnet-4.5", "credits": 2.5, "duration_ms": 30000}`
+			writeTree(t, home, map[string]string{
+				"sessions/cli/.keep":                           "",
+				"sessions/0f1e2d3c/" + sid + "/session.json":   `{"id": "` + sid + `", "workspacePaths": ["/w"], "createdAt": "2026-11-24T10:00:00Z"}`,
+				"sessions/0f1e2d3c/" + sid + "/messages.jsonl": tc.transcript,
+				"crew/session_map.json":                        `{"dashboard:chat-1-100": {"sid": "` + sid + `", "provider": "kas", "cwd": "/w"}}`,
+				"crew/usage/tokens/2026-11-24.jsonl":           row + "\n",
+			})
+			data := loadKiro(t, home)
+			if n := ids(data); len(data) != 1 || n["Kiro IDE / CLI (V3) "+sid] != 1 {
+				t.Fatalf("sessions = %v, want only the V3 session", n)
+			}
+			total := 0.0
+			for _, c := range data[0].CEv {
+				total += c.V
+			}
+			if data[0].Credits != tc.want || total != tc.want {
+				t.Errorf("credits = %v (events %v), want %v", data[0].Credits, total, tc.want)
+			}
+		})
 	}
 }
