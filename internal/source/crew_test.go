@@ -2030,25 +2030,31 @@ func TestCrewLogManyIDsIsLinear(t *testing.T) {
 		}
 		return p
 	}
-	best := func(p string, n int) time.Duration {
-		var min time.Duration
-		for range 3 {
-			d := &crewLogDir{}
-			start := time.Now()
-			if err := readCrewLog(p, map[string]bool{}, d); err != nil {
-				t.Fatal(err)
-			}
-			if len(d.ids) != n+1 {
-				t.Fatalf("ids = %d, want %d", len(d.ids), n+1)
-			}
-			if e := time.Since(start); min == 0 || e < min {
-				min = e
-			}
+	once := func(p string, n int) time.Duration {
+		runtime.GC() // 前の回のごみ集めを、この回の時間に入れない
+		d := &crewLogDir{}
+		start := time.Now()
+		if err := readCrewLog(p, map[string]bool{}, d); err != nil {
+			t.Fatal(err)
 		}
-		return min
+		e := time.Since(start)
+		if len(d.ids) != n+1 {
+			t.Fatalf("ids = %d, want %d", len(d.ids), n+1)
+		}
+		return e
 	}
 	small, big := write(10000), write(40000)
-	a, b := best(small, 10000), best(big, 40000)
+	// 小と大を交互に測り、それぞれの最短を比べる。続けて測ると、ほかのテストの負荷が片方だけにかかり、比がずれる
+	// （go test ./... で並ぶパッケージの重い時間に大きいほうだけが当たって 8.4 倍になったことがある）
+	var a, b time.Duration
+	for range 5 {
+		if e := once(small, 10000); a == 0 || e < a {
+			a = e
+		}
+		if e := once(big, 40000); b == 0 || e < b {
+			b = e
+		}
+	}
 	// 小さいほうが速すぎると、比がタイマーの粒度や GC・スケジューラの揺れで決まるので、下限を置く
 	// （TestPromptTimesSameTimestampScales と同じ 5ms。2 乗なら大きいほうは何秒もかかるので、下限があっても見逃さない）
 	a = max(a, 5*time.Millisecond)
