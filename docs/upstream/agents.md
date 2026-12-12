@@ -18,7 +18,7 @@ Dependabot does not track these. Pinned is read from `.github/workflows/ci.yml` 
 | Tool | Pinned | Latest | Source |
 |---|---|---|---|
 | staticcheck | 2026.2.2 | 2026.2.2 | GitHub dominikh/go-tools (latest release) |
-| govulncheck | 1.10.0 | 1.10.0 | proxy.golang.org golang.org/x/vuln (@latest) |
+| govulncheck | 1.11.0 | 1.11.0 | proxy.golang.org golang.org/x/vuln (@latest) |
 | syft | 1.57.2 | 1.57.2 | GitHub anchore/syft (latest release) |
-| GoReleaser | 2.20.5 | 2.20.6 | GitHub goreleaser/goreleaser (latest release) |
+| GoReleaser | 2.20.6 | 2.20.6 | GitHub goreleaser/goreleaser (latest release) |
 | Go | 1.26.12 | 1.27.5 | go.dev/dl (latest stable release) |

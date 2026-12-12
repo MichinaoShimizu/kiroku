@@ -38,7 +38,7 @@ jobs:
       # 標準ライブラリは go.mod の toolchain の版で見る（リリースもこの版でビルドする）
       - name: govulncheck
         if: runner.os == 'Linux'
-        run: GOTOOLCHAIN=$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: GOTOOLCHAIN=$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - run: go test ./...
       - run: go build -o kiroku-ci .
 
@@ -102,7 +102,7 @@ jobs:
           syft-version: v1.57.2
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.20.5 # 版を固定する（Dependabot は追わないので、上げるときはここを書き換える）
+          version: v2.20.6 # 版を固定する（Dependabot は追わないので、上げるときはここを書き換える）
           args: release --snapshot --clean
       # リリースノートを抜き出す仕組みが壊れていないか（いちばん上の節で試す。Unreleased か、タグを打つ直前の版）
       - run: sh tools/release-notes.sh "$(grep -m1 '^## ' CHANGELOG.md | cut -d' ' -f2)"
