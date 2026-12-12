@@ -399,19 +399,18 @@ func (s *Builder) withReplies(ps []Prompt) []Prompt {
 
 // Limit は利用上限のエラーを記録する。同じ上限で続けて出たもの（1 分以内）は 1 回と数える。
 // reset はエラー文にあった解除の時刻の文（LimitReset。なければ空）。
-func (s *Builder) Limit(ts *float64, reset string) { s.limit(ts, reset, 0) }
+func (s *Builder) Limit(ts *float64, reset string) { s.limit(ts, reset, 0, false) }
 
 // LimitError は、利用上限のエラー文 text を記録する（Limit と同じ。解除の時刻の文は text から読む）。
 // 前払いのクレジットが尽きたもの（IsCreditLimit）は、その時刻を CreditLimits にも残す（画面が、解除を待つ上限と分けて言えるように）。
+// クレジットのものとほかの上限は、1 分以内に続いても別の 1 回にする（まとめると、ほかの上限までクレジットのものと出る）。
 func (s *Builder) LimitError(ts *float64, text string) {
-	s.limit(ts, LimitReset(text), 0)
-	if ts == nil || !IsCreditLimit(text) {
+	credit := IsCreditLimit(text)
+	if credit {
+		s.limit(ts, "", 0, true) // 待っても解除されないので、解除の時刻の文は持たない
 		return
 	}
-	at := s.Limits[len(s.Limits)-1] // 続けて出たもの（1 分以内）は、最初の時刻の 1 回にまとまっている
-	if n := len(s.CreditLimits); n == 0 || s.CreditLimits[n-1] != at {
-		s.CreditLimits = append(s.CreditLimits, at)
-	}
+	s.limit(ts, LimitReset(text), 0, false)
 }
 
 // LimitUntil は、解除の時刻が UNIX 秒でわかっている利用上限（Codex の rate_limits の resets_at）を記録する。
@@ -420,14 +419,16 @@ func (s *Builder) LimitUntil(ts *float64, at float64) {
 	if ts == nil || at <= *ts || at > *ts+366*24*3600 {
 		at = 0
 	}
-	s.limit(ts, "", at)
+	s.limit(ts, "", at, false)
 }
 
-func (s *Builder) limit(ts *float64, reset string, at float64) {
+// limit は利用上限に当たったことを記録する。credit は前払いのクレジットが尽きたもの（CreditLimits にも時刻を残す）。
+// 同じ種類の上限が 1 分以内に続いたら 1 回にまとめる。
+func (s *Builder) limit(ts *float64, reset string, at float64, credit bool) {
 	if ts == nil {
 		return
 	}
-	if n := len(s.Limits); n > 0 && *ts-s.Limits[n-1] < 60 {
+	if n := len(s.Limits); n > 0 && *ts-s.Limits[n-1] < 60 && s.lastCredit() == credit {
 		if s.LimitResets[n-1] == "" {
 			s.LimitResets[n-1] = reset
 		}
@@ -439,6 +440,15 @@ func (s *Builder) limit(ts *float64, reset string, at float64) {
 	s.Limits = append(s.Limits, *ts)
 	s.LimitResets = append(s.LimitResets, reset)
 	s.LimitResetAt = append(s.LimitResetAt, at)
+	if credit {
+		s.CreditLimits = append(s.CreditLimits, *ts)
+	}
+}
+
+// lastCredit は、最後に記録した上限が前払いのクレジットが尽きたものか（そのときは CreditLimits の最後に同じ時刻がある）。
+func (s *Builder) lastCredit() bool {
+	n, m := len(s.CreditLimits), len(s.Limits)
+	return n > 0 && m > 0 && s.CreditLimits[n-1] == s.Limits[m-1]
 }
 
 // Compact は会話のコンパクション（要約して文脈を空けたこと）を記録する。
@@ -538,7 +548,7 @@ func (s *Builder) Edited(path string) {
 
 // HideText は、会話の中身から読んだものを消す（中身を残してはいけない会話のため。Kiro Crew の incognito・temporary の会話）。
 // 依頼は時刻だけを残して文を text にする（依頼の数・作業時間・待ち時間は残る）。応答・仕組みが入れたもの・編集したファイル・
-// 言い直しと中断（依頼の文から決めたもの）・利用上限の解除の時刻の文・PR の URL・サブエージェントへの依頼・履歴のファイル
+// 言い直しと中断（依頼の文から決めたもの）・利用上限の解除の時刻の文とクレジットが尽きたものかの区別（エラー文から決めたもの）・PR の URL・サブエージェントへの依頼・履歴のファイル
 // （kiroku serve が中身をそのまま見せるので）は消す。時刻・ツールの回数・モデル・使用量・クレジット・参考指標は残す。
 // タイトルは呼ぶ側が決める。何度呼んでも同じ。
 func (s *Builder) HideText(text string) {
@@ -553,6 +563,7 @@ func (s *Builder) HideText(text string) {
 	for i := range s.LimitResets {
 		s.LimitResets[i] = ""
 	}
+	s.CreditLimits = nil // クレジットが尽きたものかも、エラー文から決めたもの（上限に当たった回数と時刻は残す）
 	for i := range s.Outputs {
 		s.Outputs[i].URL, s.Outputs[i].Ref = "", ""
 	}
@@ -581,7 +592,7 @@ func (s *Session) Hidden(text, title string) *Session {
 	c.Files, c.NFiles, c.FileEdits, c.EditAdded, c.EditRemoved = []string{}, 0, nil, 0, 0
 	c.Fix, c.Corrections = nil, 0
 	c.Interrupts, c.InterruptsAt = 0, []float64{}
-	c.LimitResets = nil
+	c.LimitResets, c.LimitCredit = nil, nil // 解除の時刻の文も、クレジットが尽きたものかも、エラー文から決めたもの
 	c.PRs = []string{}
 	c.PRAt = make([]PRAt, len(s.PRAt))
 	for i, p := range s.PRAt {
