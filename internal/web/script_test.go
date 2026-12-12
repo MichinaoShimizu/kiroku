@@ -870,3 +870,46 @@ func TestPRPrompt(t *testing.T) {
 		t.Errorf("PR のプロンプトが違う:\n%s", out)
 	}
 }
+
+// 「Markdown でコピー」（sessionMarkdown）で、依頼や応答の本文に書いた「## AI · 10:00」や HTML が、本物の見出しや HTML として働かないこと。
+// 本文は中のバッククォートより長い囲みに入れる。session.js はほかのファイルに頼るので、sessionMarkdown と markdown.js の小物だけを取り出して Node で動かす。
+func TestSessionMarkdown(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node がないので省略")
+	}
+	var code []string
+	for _, x := range []struct{ file, re string }{
+		{"js/format.js", `(?m)^function hm\(t\)\{.*$`},
+		{"js/markdown.js", `(?ms)^function mdText\(s\)\{.*?\}$`},
+		{"js/markdown.js", `(?ms)^function mdCode\(s\)\{.*?\}$`},
+		{"js/markdown.js", `(?ms)^function mdSessionHead\(.*?\}$`},
+		{"js/markdown.js", `(?ms)^function mdURL\(u\)\{.*?\}$`},
+		{"js/markdown.js", `(?ms)^function oneLine\(s\)\{.*?\}$`},
+		{"js/markdown.js", `(?ms)^function mdFence\(text\)\{.*?\}$`},
+		{"js/session.js", `(?ms)^async function sessionMarkdown\(.*?^\}$`},
+	} {
+		src, err := jsFiles.ReadFile(x.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(x.re).FindString(strings.ReplaceAll(string(src), "\r\n", "\n"))
+		if m == "" {
+			t.Fatalf("%s に %s が見つからない", x.file, x.re)
+		}
+		code = append(code, m)
+	}
+	cases, err := os.ReadFile(filepath.Join("testdata", "sessionmd_test.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "sessionmd.js")
+	if err := os.WriteFile(f, append([]byte(i18nStub+strings.Join(code, "\n")+"\n"), cases...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, f)
+	cmd.Env = append(os.Environ(), "TZ=UTC")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("sessionMarkdown が違う:\n%s", out)
+	}
+}

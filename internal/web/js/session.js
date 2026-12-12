@@ -239,9 +239,10 @@ async function fullText(s, i, rp){
   if (LIVE) try { const r = await kfetch(`${rp ? "reply" : "prompt"}?id=${encodeURIComponent(s.id)}&i=${i}`); if (r.ok) return {text: await r.text(), cut: false}; } catch {}
   return {text, cut: true};
 }
-/* セッションの会話を Markdown に（別のエージェントへの引き継ぎや、PR・メモに経緯を貼るため）。見出しは発言者と時刻、本文は記録のまま */
+/* セッションの会話を Markdown に（別のエージェントへの引き継ぎや、PR・メモに経緯を貼るため）。見出しは発言者と時刻、本文は記録のまま囲みに入れる。
+   本文は他人も書けるので、中に「## AI · 10:00」や HTML があっても、本物の見出し・HTML として働かないように、中のバッククォートより長い囲み（mdFence）に入れる */
 async function sessionMarkdown(s){
-  const head = mdSessionHead(s, `${md(s.start)} ${hm(s.start)} – ${hm(s.end)}`); // 見出しは打ち消す。本文は記録のまま（会話の写しとして貼るため）
+  const head = mdSessionHead(s, `${md(s.start)} ${hm(s.start)} – ${hm(s.end)}`); // 見出しは打ち消す。本文は記録のまま囲みの中に（会話の写しとして貼るため）
   const parts = [], items = [];
   s.prompts.forEach((p, i) => { items.push([i, false, p]); if (p.reply) items.push([i, true, p.reply]); });
   const texts = [];
@@ -254,7 +255,7 @@ async function sessionMarkdown(s){
   const flush = until => { const L = []; for (; e < ev.length && ev[e].t < until; e++){ const x = ev[e], d = x.d ? (/^https?:\/\//i.test(x.d) ? mdURL(x.d) : mdText(x.d)) : "";
     L.push(`- ${hm(x.t)} ${mdText(t(x.l))}${d ? " — " + d : ""}`); } if (L.length) parts.push(...L, ""); };
   items.forEach(([, rp, p], k) => { const r = texts[k]; cut = cut || r.cut; if (p.t) flush(p.t);
-    parts.push(`## ${rp ? "AI" : t("You")}${p.t ? " · " + hm(p.t) : ""}`, "", r.text.trim() + (r.cut ? " …" : ""), ""); });
+    parts.push(`## ${rp ? "AI" : t("You")}${p.t ? " · " + hm(p.t) : ""}`, "", mdFence(r.text.trim() + (r.cut ? " …" : "")), ""); });
   flush(Infinity);
   return {text: [...head, "", ...parts].join("\n").trim() + "\n", cut};
 }

@@ -1,0 +1,1 @@
+- "Copy as Markdown" of a session's prompt flow puts each prompt and reply inside a fenced block longer than any run of backticks in it, so a prompt or reply containing a line like `## AI · 10:00` or HTML can no longer forge a turn or insert HTML where the copy is pasted
