@@ -207,10 +207,19 @@ func newRepo(t *testing.T, name string) (dir string, commit func(file string)) {
 }
 
 // spyGit は git の呼び出しを数える。hang が true を返す呼び出しは、時間切れまで返らない。
+// repoCancelKey は、spyGit の repoContext が、そのリポジトリの context を切る関数を入れておく鍵
+type repoCancelKey struct{}
+
 func spyGit(t *testing.T, hang func(dir string, args []string) bool) map[string]int {
 	t.Helper()
-	orig, timeout := git, RepoTimeout
-	t.Cleanup(func() { git, RepoTimeout = orig, timeout })
+	orig, timeout, origCtx := git, RepoTimeout, repoContext
+	t.Cleanup(func() { git, RepoTimeout, repoContext = orig, timeout, origCtx })
+	// リポジトリごとの context は時間では切れず、hang の git が呼ばれたときにだけ切れる（時間切れと同じ扱い）。
+	// 決まった上限の時間で待つと、遅い CI のランナーでは止まっていないリポジトリまで時間切れになった（macOS で 3 秒を超えた）
+	repoContext = func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		return context.WithValue(ctx, repoCancelKey{}, cancel), cancel
+	}
 	calls := map[string]int{}
 	var mu sync.Mutex // リポジトリは並べて読むので、数えるところを守る
 	git = func(ctx context.Context, dir string, args ...string) (string, error) {
@@ -218,6 +227,9 @@ func spyGit(t *testing.T, hang func(dir string, args []string) bool) map[string]
 		calls[args[0]]++
 		mu.Unlock()
 		if hang != nil && hang(dir, args) {
+			if cancel, ok := ctx.Value(repoCancelKey{}).(context.CancelFunc); ok {
+				cancel() // このリポジトリの上限がここで来たことにする
+			}
 			<-ctx.Done()
 			return "", ctx.Err()
 		}
@@ -333,8 +345,8 @@ func TestCacheRepoTimeout(t *testing.T) {
 		t.Fatalf("1 回目のコミット = %d, want 2", len(cs))
 	}
 
-	// fast も同じ上限の中で git を何度か呼ぶ。Windows のランナーではプロセスの起動だけで数百ミリ秒かかるので、上限に余裕を持たせる
-	hanging, RepoTimeout = true, 3*time.Second
+	// slow の git log だけが止まる（spyGit が slow の context だけを切る）。fast は時間に関係なく読み終える
+	hanging = true
 	commitSlow("b.txt")
 	commitFast("b.txt")
 	cs, _, stale := c.Collect(data)

@@ -21,7 +21,6 @@ func TestCacheRevParseTimeoutIsNotRemembered(t *testing.T) {
 	dir, _ := newRepo(t, "app")
 	hanging := true
 	calls := spyGit(t, func(dir string, args []string) bool { return hanging && args[0] == "rev-parse" })
-	RepoTimeout = 200 * time.Millisecond
 	data := []*core.Session{{ID: "s1", Project: "app", ProjectPath: dir, Start: float64(time.Now().Add(-time.Hour).Unix())}}
 	c := NewCache()
 	cs, _, stale := c.Collect(data)
@@ -30,7 +29,6 @@ func TestCacheRevParseTimeoutIsNotRemembered(t *testing.T) {
 	}
 
 	hanging = false
-	RepoTimeout = 30 * time.Second
 	clear(calls)
 	cs, _, stale = c.Collect(data)
 	if len(cs) != 1 || stale != nil || calls["rev-parse"] != 1 {
@@ -41,7 +39,6 @@ func TestCacheRevParseTimeoutIsNotRemembered(t *testing.T) {
 	TopTTL = 0
 	t.Cleanup(func() { TopTTL = 10 * time.Minute })
 	hanging = true
-	RepoTimeout = 3 * time.Second
 	cs, _, stale = c.Collect(data)
 	if len(cs) != 1 || stale != nil {
 		t.Errorf("前の答えがあるときの時間切れ: コミット %d、stale %v, want 1 となし", len(cs), stale)
