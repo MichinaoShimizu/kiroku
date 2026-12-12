@@ -1458,3 +1458,49 @@ func TestCodexGuardianUsage(t *testing.T) {
 		t.Errorf("サブエージェント = %+v, want g-pool の 1 回（in 100000・cost 0.53）", s.Subagents)
 	}
 }
+
+// codexFile.own の、写しの行を時刻で分ける場合: subagent_history_start_ordinal のあるファイルでも ordinal のない行は
+// session_meta の時刻より前なら写し、印のない古い版（codexSkipTime）は session_meta の時刻より前の行が写し。時刻のない行は自分の行。
+func TestCodexOwnByTime(t *testing.T) {
+	start := ts(`2026-10-06T01:00:00.000Z`)
+	line := func(at string, ord int) core.Obj {
+		e := core.Obj{"type": "event_msg", "payload": core.Obj{"type": "agent_message", "message": at}}
+		if at != "" {
+			e["timestamp"] = at
+		}
+		if ord >= 0 {
+			e["ordinal"] = float64(ord)
+		}
+		return e
+	}
+	cases := []struct {
+		name string
+		skip codexSkip
+		in   []core.Obj
+		want []string
+	}{
+		{"ordinal", codexSkipOrdinal, []core.Obj{
+			line("2026-10-06T00:59:00.000Z", 3),  // ordinal が前: 写し
+			line("2026-10-06T00:59:30.000Z", -1), // ordinal がなく、時刻が前: 写し
+			line("2026-10-06T00:59:40.000Z", 5),  // ordinal が後: 自分の行（時刻は見ない）
+			line("2026-10-06T01:00:10.000Z", -1), // ordinal がなく、時刻が後: 自分の行
+			line("", -1),                         // ordinal も時刻もない: 自分の行
+		}, []string{"2026-10-06T00:59:40.000Z", "2026-10-06T01:00:10.000Z", ""}},
+		{"time", codexSkipTime, []core.Obj{
+			line("2026-10-06T00:59:00.000Z", 3),
+			line("2026-10-06T01:00:00.000Z", -1), // session_meta と同じ時刻は自分の行
+			line("2026-10-06T01:00:10.000Z", 1),
+			line("", -1),
+		}, []string{"2026-10-06T01:00:00.000Z", "2026-10-06T01:00:10.000Z", ""}},
+	}
+	for _, c := range cases {
+		cf := &codexFile{id: "thr", start: start, skip: c.skip, startOrdinal: 4}
+		var got []string
+		for _, e := range c.in {
+			cf.own(e, func(e core.Obj) { got = append(got, core.Str(e["timestamp"])) })
+		}
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: own = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
