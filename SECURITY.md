@@ -91,7 +91,7 @@ Only the latest release is supported.
 
 ## Verifying a release
 
-Each release archive comes with an SPDX SBOM (`<archive>.sbom.json`) that lists the Go version and every Go module, with its version, built into the binary. The standalone binaries (`kiroku-<os>-<arch>`, `.exe` on Windows) have no SBOM of their own; each holds the same binary as its archive. The archives, the standalone binaries, the SBOMs and `checksums.txt` all carry build provenance. Releases have SBOMs from v0.14.0 and Sigstore bundles (below) from v0.15.0. In the commands below, replace `X.Y.Z` with the version you downloaded.
+Each release archive comes with an SPDX SBOM (`<archive>.sbom.json`) that lists the Go version and every Go module, with its version, built into the binary. The standalone binaries (`kiroku-<os>-<arch>`, `.exe` on Windows) have no SBOM of their own; each holds the same binary as its archive. The archives, the standalone binaries, the SBOMs and `checksums.txt` all carry build provenance. Releases have SBOMs from v0.14.0 and Sigstore bundles (below) from v0.15.0. The release workflow (`release.yml`) runs on a pushed `v*` tag but builds nothing unless the tagged commit is on `main` (`tools/on-main.sh`), so a tag pushed on a commit that never went through a pull request into `main` is not released or attested. In the commands below, replace `X.Y.Z` with the version you downloaded.
 
 Check that a file was built by this repository's release workflow (needs the [GitHub CLI](https://cli.github.com/)):
 
