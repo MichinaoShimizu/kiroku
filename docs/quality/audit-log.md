@@ -35,6 +35,74 @@ Template for a new section:
 - <aspects to weigh more>
 ```
 
+## 2026-12-12 — full at b11ea45 (v5.4.0)
+
+A full run two days after the last one, at v5.4.0 (#605 the previous audit's fixes, #606 the release, #607 the e2e legend wait). The changes since then were small, so the weight was on the previous open items and on what changed upstream (Codex 0.177, the OpenAI pricing page). A ran as `hostile-tester`, B as `user-tester`, C, D, E, G and H/I as general-purpose agents, J myself. F was not run: the report prompts have not changed since the 2026-12-10 evaluation. Every finding counted as certain was confirmed by reading the code, the upstream source or a reproduction, and has a test that failed before the fix. All fixes are on one PR (#609), one commit per area.
+
+### Gates
+| Check | Result |
+|---|---|
+| tools/check.sh | pass (before and after the fixes) |
+| e2e and XSS | 1 failure while four agents loaded the machine (load about 11 on 4 CPUs): the phone legend check measured a smooth scroll that had paused (`{"left":166,"end":false,"dx":172}`). Now waits for the outcome (fixed). Pass at CI's fixed date and at today's date (`KIROKU_FAKE_NOW=2026-12-12T13:00:00+09:00`), which failed in the last run |
+| go test -count=3 (order and time) | pass. Under the same load, `TestCrewLogManyIDsIsLinear` failed once (8.4× against 8×): it timed all small runs before all big ones. Now alternates them with a GC before each, threshold unchanged (fixed; 10 of 10 under load) |
+| main CI, last 20 runs | 0 failures |
+| Fuzz | last 5 runs pass; no new inputs under `testdata/fuzz/` |
+| govulncheck | clean; OSV over all modules: 0 advisories. govulncheck raised to v1.11.0 |
+| Reproducible build of v5.4.0 | matches (linux/amd64) |
+| Coverage by package | archive 85.5% (0), cli 90.5% (+2.0), core 87.4% (+7.2), gitlog 94.6% (0), report 89.3% (0), source 94.5% (+0.2), web 91.9% (0); tools/upstream 55.1% (+3.7) |
+| Benchmark, BenchmarkLarge | pending (run once the machine is idle) |
+| Stale PRs, issues, Dependabot | #588 (maintainer's, no activity since 11-27); Dependabot #596, #597 and #608, green and safe to merge per I; issue #593 (upstream) |
+
+### Findings
+| Aspect | Certain | Suspected | Needs a decision | Not worth fixing | Fixed in |
+|---|---|---|---|---|---|
+| A. security | 2 | 2 | 1 | 0 | #609 (F1 `.zst` bomb, F5 `?key=` warning); F2 and S1, S2 open |
+| B. ux | 3 | 0 | 6 | 0 | #609 (flag name, cost tile wrap, credits over cut on phones); the rest open |
+| C. i18n | 10 | 0 | 1 | 4 (C8a, C8b, C12, a semicolon: style only) | #609; C4 open |
+| D. docs | 7 | 0 | 0 | 0 | #609 |
+| E. data | 4 | 4 | 2 (decided) | 0 | #609 (apply_patch headers, guardian model in sources.md, Flex table, GPT-6.3 Astra; P3, P4 by decision); E2 disproved for Crew 0.15.0, E3, E4, E6 open |
+| F. prompts | — | — | — | — | not run (prompts unchanged) |
+| G. code | 3 | 0 | 0 | 0 | #609 (G-10 zone rules, smoke credit pick, test-only code moved); carried items open |
+| H/I. arch, supply | 1 | 0 | 1 | 0 | #609 (govulncheck 1.11.0, GoReleaser 2.20.6); I-1 open |
+| J. perf | 0 | 0 | 0 | 0 | — |
+
+Duplicates merged: the cost tile wrap (B, and the previous open item about smoke.mjs at today's date), `PatchLines` (E, and the previous open item).
+
+Decisions (maintainer, 2026-12-12): past costs must stay visible. So OpenAI models that left the pricing page (gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro) keep their last published prices (`core.OpenAIRetired`, with the month they left), and Ultrafast keeps its list price (6×) rather than the promotional 3× until 2027-02-28: the price tables have no dates, so a promotion would change past sessions too. `tools/prices` now recognises the promotion note and writes the list price.
+
+Fixed in #609:
+- A: a `.zst` that expands past the 1 GiB limit is read as nothing (it was read up to the limit: a 316 KB file cost gigabytes of memory and its lines were shown); `kiroku serve` warns once in the terminal when a browser opens it with the correct key in `?key=`, and names the key file to delete (the key is not rotated, so open tabs keep working).
+- E: `apply_patch` header lines are judged by one rule (`core.PatchHeader`) in `PatchDiff`, `PatchLines` and the Codex file list, so a context line that looks like a header inside Update File is not a file; sources.md says the guardian model may be the parent's or `auto_review_model_override`; `tools/prices` reads Flex from its new place under Batch, recognises promotion notes, and GPT-6.3 Astra is priced.
+- C/D: Copy as Markdown translates the credit-balance line; Kiro's detail line uses the view's terms; Japanese order and spacing on the PR page and in formulas; unused dictionary keys; README and guide (XDG_CONFIG_HOME, `--kiro-home`, the install example, what Copy as Markdown includes, PR status labels); SECURITY.md's button name.
+- B/G: the flag's accessible name matches the dialog it opens; the cost tile keeps the partial-period estimate on its line above $10; "· 2 credits over" no longer cut on phones; the disk cache key uses the zone's rules from 2000 to two years ahead (Denver and Phoenix no longer share a cache); test-only helpers moved to `helpers_test.go`.
+
+### Open items
+Resolved from 2026-12-10: A F5 (`?key=` warning, #609); E F5 guardian model (#609); `PatchLines` header rule (#609); smoke.mjs at today's date (the cost tile, #609); G-10 (#609); GoReleaser 2.20.6 (#609); I-3 (e2e is a required check).
+
+Still open:
+- I-1: the `secure-tags` ruleset has no `creation` rule, so anyone with write access could tag a commit off main and get a release with provenance. Fix: a `creation` rule, or `release.yml` failing unless the tag is on main. A Settings change; decides: maintainer
+- A F2: Copy as Markdown copies prompt and reply text raw, so history text such as `## AI · 10:00` makes a turn that looks real. Either record in SECURITY.md that it is a raw transcript outside the prompt rules, or neutralise line-start headings and fence each body. Decides: maintainer
+- A S1: a large Codex fork with no marker is held whole in memory while loading (`/edits` already limits it). A S2: in a shared `KIROKU_CACHE_DIR` without a sticky bit, the `kiroku` folder could be swapped for a link between the check and the write (worst case: an unreadable 0600 file in another user's folder). Check both with a reproduction. Due: next security run
+- C4: Claude's prepaid balance is called クレジット in Japanese while other credits are credits; write it in the guide as an exception or use one word. Decides: maintainer
+- B: L6 (PR page cards half empty at 1000 px), L7 (view switches add no browser history entry), credit hits use the hourglass icon of a limit that resets, chart labels that overlap, the search box height, five thin Sankey bands with no label at 1440. Decides: maintainer
+- E: E3, E4, E6 from this run, and E2 (Kiro Crew on main after 0.15.0); counting guardian usage under the guardian model; KAS `usage_summary`; Kiro CLI compaction records; Claude Code 2.1.339 duplicated prompt. Due: next data run
+- G (carried): about 40 `pause()` waits in smoke.mjs; CI's fonts (run e2e locally with a fontconfig that rejects Inter and JetBrains Mono); the ←/→ week round trip and a Monday-morning smoke run; refusing a future `KIROKU_FAKE_NOW`; untested branches G listed; `LimitCredit` kept on hidden sessions. Due: next code run
+- Go 1.27.5 is out; move before Go 1.28. Due: next supply run
+- Carried unchanged: E5 Claude Code resumed cost-state, E7 known approximations, the reports grader items, the Go-side native metric labels
+
+### Loop
+| Run | Findings (certain) | Fixed | Median days to fix | Open items | Overdue | Previous items resolved |
+|---|---|---|---|---|---|---|
+| 2026-12-12 full | 30 (+2 gate failures) | 30 (+2) | 0 (same day; PR open) | 9 groups | 0 | 7 of 10 groups (+ I-3) |
+| 2026-12-10 full | 47 (+14 in /pre-pr) | 47 (+14) | 0 (same day; PR open) | 10 groups | 0 | 5 of 8 |
+| 2026-11-25 full (check, then fixed) | 56 (+25 in /pre-pr) | 56 (+25) | 0 (same day; PR open) | 4 groups | 0 (Sol price due 12-01) | 2 of 14 (+1 partly) |
+
+### Next time
+- C (10) and D (7) still find the most, mostly wording that drifted between the view, the docs and Japanese; run C on every PR that changes view text
+- Timing checks broke under load twice: run the gates once with the aspect agents running, as here, and fix any check that waits on time
+- data: OpenAI's pricing page now carries promotions and drops models; watch the weekly Prices run for both
+- The decisions above (I-1, F2, C4, B) are waiting on the maintainer, not on a run
+
 ## 2026-12-10 — full at 94b59e9 (v5.3.0 + 16 commits)
 
 A full run after v5.3.0 and #583–#603 (16 commits: `kiroku serve --prs` and its Pull requests page, the serve disk cache, Code changes under each prompt, PR and GitHub actions by AI in every agent, Codex per-response models, credit-balance limits, Kiro Crew reset times, the long-conversation rule). Upstream issue #593 was open, so data was included. A ran as `hostile-tester`, B as `user-tester`, C, D, E, G and H/I as general-purpose agents, F with `/report-eval check` (2 runs per report), J myself. Every finding counted as certain was confirmed by reading the code, the upstream source or the agent's reproduction. The fixes were made by four agents in parallel worktrees (security and cache, history reading, view and wording, tests and supply) and merged on one PR, as before.
