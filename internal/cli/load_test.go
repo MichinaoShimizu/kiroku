@@ -63,6 +63,7 @@ func TestMatchesPythonVersion(t *testing.T) {
 	dropLegacy(want, got)
 	dropSubagentActivity(want, got)
 	dropModelCredits(got)
+	dropFrictionWhy(want)
 	var diffs []string
 	compare(want, got, "", &diffs)
 	for i, d := range diffs {
@@ -464,4 +465,16 @@ func dropModelCredits(got any) {
 		}
 	}
 	walk(got)
+}
+
+// dropFrictionWhy は、golden の週の friction から why（日本語の理由の文）を外す。画面が使わないので出さなくなった。
+// 比べるのは、どのセッションをどの順に選ぶかと点数
+func dropFrictionWhy(want any) {
+	weeks, _ := want.(map[string]any)["weeks"].(map[string]any)
+	for _, w := range weeks {
+		fr, _ := w.(map[string]any)["friction"].([]any)
+		for _, f := range fr {
+			delete(f.(map[string]any), "why")
+		}
+	}
 }

@@ -249,6 +249,7 @@ const tickS = (k, v, step) => { const dp = Math.min(3, (String(+step.toPrecision
   if (!/^credits/.test(k) && MET[k] && MET[k].fmt) return tickM(k, v); return (dp ? v.toFixed(dp) : commas(v)) + (MET[k] && MET[k].u === "%" ? "%" : ""); };
 // insEndLabel は、途中の期間をこのペースで終えたときの値の言い方（月は「月末の推定」、週は「週末の推定」）
 // kv は、ツールチップの「名前: 値」。日本語は全角のコロン（「月末の推定：176 credits」と同じ書き方にそろえる）
+const dN = n => isJA() ? `${n} ${t("d")}` : `${n}${t("d")}`; // 式の日数（英語は「7d」、日本語は「7 日」と空ける）
 const kv = (k, v) => isJA() ? `${k}：${v}` : `${k}: ${v}`;
 const insEndLabel = v => st.mode === "month" ? t("Month-end estimate: {v}", {v}) : t("End-of-week estimate: {v}", {v});
 // insTicks は、0 から v までを切りのよい刻み（1・2・2.5・5 の 10 の累乗倍）で want 本ほどに分ける。数える指標は整数の刻み、時間（分）は 1 時間単位
@@ -275,7 +276,7 @@ const insChip = b => !b || b.q1 == null ? "" : `<code class="ichip ifx${insTone(
 const INS_SW = {cost: "costKind", out: "outKind", unitN: "unitKind", unitD: "unitDen", uinN: "ucKind", uinD: "ucDen"}; // 切り替えの選択を覚える鍵（単価は量と割る数の 2 つ。投入単価は、前の「単価」のカードの鍵をそのまま使い、選んでいたものを引き継ぐ）
 const INS_RATE = new Set(["unit", "uin"]); // 単価のパネル（評価の文が付き、% の増減と累積の線は付けない）
 const INS_SIDE = {cost: "in", uin: "in", out: "out", unit: "out"}; // 投入の側（左の列）と産出の側（右の列）
-// 投入のパネルの名前。英語の「Input」は、トークンの種類の「入力」（t("Input")）と同じ語なので、辞書を分けられるよう、ここで言語ごとに決める
+// 投入のパネルの名前。英語の「Input」はトークンの種類の「入力」と同じ語なので、t() の辞書を通さず、ここで言語ごとに決める
 const INS_IN = () => JA ? "投入" : "Input";
 // 産出のパネル（コミット・push・PR）の名前。同じく、英語の「Output」はトークンの種類の「出力」と同じ語なので、ここで決める
 // （日本語は「投入」と対の「産出」。「出力」は LLM の出力トークン、「成果」は事業の成果と取り違えるため使わない）
@@ -328,7 +329,7 @@ function insHeadlines(F){
     const mix = panel === "cost" ? insModelMix(u, key) : "";
     P[panel].push({key, h: `<div class="itile${insTone(b)}" data-ch="${key}"><div class="ithd${mix ? " hasm" : ""}">${mix ? `<div class="ithl">` : ""}<span class="il">${ilTail(esc(label), hk)}</span>${row}${f.map(x => obj(x) ? (x.big ? fx(x.f) : x.v != null ? x.v : x.n != null ? pln(x.n) : x.fn != null ? `<span class="fxo fxn">${esc(x.fn)}</span>` : fx(x.f, "", x.p, x.h)) : x === t("Kiro's own count, not an estimate") ? pln(x) : fx(x)).join("")}${mix ? `</div>${mix}` : ""}</div>${insSpark(b, label, 480, !INS_RATE.has(panel))}${chip ? `<div class="itft">${chip}</div>` : ""}</div>`}); }; // 値を押すと、上の帯と同じ内訳
   const days = Math.round((we - ws) / 86400), el = Math.round(insFrac() * days), {V, vs, vsInt, vsk} = insCmp();
-  const pace = (cur, v, f, fv = f) => ({f: `${t("pace")} = ${f(cur)} × ${days}${t("d")} ÷ ${el}${t("d")} = ${f(v)}`, big: {l: M ? t("Month-end estimate") : t("End-of-week estimate"), v: fv(v)}, pc: true}); // fv は大きな数字の形（今までの値と同じ形に） // 期間の終わりの推定は、今までの値と同じ大きさで並べる
+  const pace = (cur, v, f, fv = f) => ({f: `${t("pace")} = ${f(cur)} × ${dN(days)} ÷ ${dN(el)} = ${f(v)}`, big: {l: M ? t("Month-end estimate") : t("End-of-week estimate"), v: fv(v)}, pc: true}); // fv は大きな数字の形（今までの値と同じ形に） // 期間の終わりの推定は、今までの値と同じ大きさで並べる
   // 直近の期間（表示中と過去 INS_N）のどれかに 1 以上あるか（今の期間が 0 でも、推移は見られるように選択肢に残す）
   const seen = k => Array.from({length: INS_N + 1}, (_, i) => periodBack(i)).some(p => metricAt(k, p) > 0);
   const pu = pw && pw.usage;
@@ -338,7 +339,7 @@ function insHeadlines(F){
   // 表示中の期間に credits がなくても、推移のグラフの期間のどこかにあれば出す（使うエージェントを替えても、前の期間の credits と並べて見られるように）。棒はエージェントの色で積み上げる
   if (u.credits || seen("credits")){ const bk = insRange("credits", u.credits || 0, p => p.S && p.S.usage ? p.S.usage.credits || null : null, true, true, cr); bk.stack = shareBy("credits");
     const mp = monthProj(), r1 = cr1; // 週の表示でも、クレジットの今月末の推定を添える（クレジットは月ごとの枠）
-    const me = mp && mp.credits != null ? {f: `${t("Month-end credits")} = ${t("this month")} ${r1(mp.soCredits)} ÷ ${mp.days}${t("d")} × ${mp.nd}${t("d")} = ${r1(mp.credits)}`, big: {l: t("Month-end estimate (this month)"), v: crN(mp.credits)}} : "";
+    const me = mp && mp.credits != null ? {f: `${t("Month-end credits")} = ${t("this month")} ${r1(mp.soCredits)} ÷ ${dN(mp.days)} × ${dN(mp.nd)} = ${r1(mp.credits)}`, big: {l: t("Month-end estimate (this month)"), v: crN(mp.credits)}} : "";
     tile("cost", "credits", t("Kiro credits"), bk, crN(u.credits || 0), [vs(u.credits || 0, V.of("credits", pu && pu.credits), r1)].concat(bk.part ? pace(u.credits || 0, bk.v, r1, crN) : t("Kiro's own count, not an estimate"), me), "credits"); }
   if (u.tokens){ const bt = insBase("tokens"); if (bt){ bt.stack = shareBy("tokens"); tile("cost", "tokens", t("Tokens"), bt, tok(u.tokens), [vs(u.tokens, V.of("tokens", pu && pu.tokens), tok), `${t("output tokens")} ${tok(u.out)} ÷ ${tok(u.tokens)} = ${Math.round(u.out * 100 / u.tokens)}%`], "tokens"); } }
   const ba = insBase("active"); if (ba) tile("cost", "active", t("Active time"), ba, fmtM("active", ba.cur), [vs(ba.cur, V.of("active", pw && pw.active), v => dur(v)), ba.part ? pace(ba.cur, ba.v, v => dur(v)) : ""], "active");
@@ -835,7 +836,7 @@ function gitMore(){
   if (fs.size + more) out.push(insRow(t("Files in Git commits"), n(fs.size + more), {fxs: [{n: more ? t("includes about {n} from big commits that keep only their first files", {n: n(more)}) : t("Each file once")}]}));
   const rp = [...new Set(cs.map(c => c.project))], dd = new Set(cs.map(c => key(new Date(c.t * 1000)))), sf = soFar(), nd = sf == null ? Math.round((we - ws) / 86400) : sf;
   if (rp.length) out.push(insRow(t("Repositories with commits"), `${rp.length}`, {fxs: [{n: rp.join(LSEP())}]}));
-  if (dd.size) out.push(insRow(t("Days with commits"), `${dd.size}`, {short: esc(sf == null ? t("of {n}", {n: plural(nd, "day")}) : t("of {n} so far", {n: plural(nd, "day")})), fxs: [`${dd.size} ÷ ${nd}${t("d")}`]}));
+  if (dd.size) out.push(insRow(t("Days with commits"), `${dd.size}`, {short: esc(sf == null ? t("of {n}", {n: plural(nd, "day")}) : t("of {n} so far", {n: plural(nd, "day")})), fxs: [`${dd.size} ÷ ${dN(nd)}`]}));
   const ps = (META.push || []).filter(x => x.t >= ws && x.t < we); // push の数は上の「出力」のパネルに。ここでは、コミットから push までの時間だけ
   // 時間の目安（中央値）：セッションを始めてから、そのセッションの最初の AI のコミットまで。コミットしてから、それを送った push まで
   const first = new Map(); (META.git || []).forEach(c => { if (c.ai && c.session && (!first.has(c.session) || c.t < first.get(c.session))) first.set(c.session, c.t); });
@@ -864,7 +865,7 @@ function insPace(w, pj){
   return ["cost", "credits"].filter(k => pc[k]).map(k => { const x = pc[k], f = k === "credits" ? cr1 : usd, on = x.rest >= 0, C = k === "credits";
     const lab = on ? (C ? (M ? t("Credits a day to match last month") : t("Credits a day to match last week")) : (M ? t("A day to match last month") : t("A day to match last week")))
       : (C ? (M ? t("Over last month's credits") : t("Over last week's credits")) : (M ? t("Over last month's total") : t("Over last week's total")));
-    return insStat(lab, esc(on ? `${f(x.per)}/${t("d")}` : `+${f(-x.rest)}`), fx(on ? `(${f(x.ref)} − ${f(x.so)}) ÷ ${pc.left}${t("d")} = ${f(x.per)}/${t("d")}` : `${f(x.so)} − ${f(x.ref)} = +${f(-x.rest)} ${t("over")}`), C ? "paceCr" : "pace", C ? "paceCr" : "pace"); });
+    return insStat(lab, esc(on ? `${f(x.per)}/${t("d")}` : `+${f(-x.rest)}`), fx(on ? `(${f(x.ref)} − ${f(x.so)}) ÷ ${dN(pc.left)} = ${f(x.per)}/${t("d")}` : `${f(x.so)} − ${f(x.ref)} = +${f(-x.rest)} ${t("over")}`), C ? "paceCr" : "pace", C ? "paceCr" : "pace"); });
 }
 /* 単価のカード：上の「単価」のパネルにない割り方（AI が編集した 100 行・稼働 1 時間・稼働 1 日・セッション・プロンプトあたり）。
    パネルと同じく、量（推定費用・クレジット・トークン）と割る数の 2 つの切り替えで 1 つの数字を見せる（値・式・いつもの範囲・評価・「?」）。選んだものは覚える。

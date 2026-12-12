@@ -33,7 +33,7 @@ func TestKiroCrewTagsKiroCLISessions(t *testing.T) {
 			crew++
 		}
 	}
-	if crew != 5 || k.Detail() != "うち Kiro Crew から 3 件・Crew の使用量の記録でクレジットを補った会話 1 件・Crew の使用量の記録だけにある 3 件（2.00 クレジット）" {
+	if crew != 5 || k.Detail() != "うち Kiro Crew から 3 件・Crew の使用量の記録で credits を補った会話 1 件・Crew の使用量の記録だけにある 3 件（2.00 credits）" {
 		t.Fatalf("Crew の目印 = %d, detail = %q", crew, k.Detail())
 	}
 	parent := find(bs, "1cb4ad2f-90ba-4c5f-970b-5767003804b9")
@@ -602,7 +602,7 @@ func TestKiroCrewSubagentUsage(t *testing.T) {
 	if n := nativeOf(tmp.Finish(15)); n["うちサブエージェント"].V != 1 || n["Crew から動かした会話"].V != 1 {
 		t.Errorf("残さないサブエージェントの参考指標 = %+v", n)
 	}
-	if d := k.Detail(); !strings.Contains(d, "クレジットを補った会話 1 件") {
+	if d := k.Detail(); !strings.Contains(d, "credits を補った会話 1 件") {
 		t.Errorf("detail = %q", d)
 	}
 }
@@ -2060,5 +2060,19 @@ func TestCrewLogManyIDsIsLinear(t *testing.T) {
 	a = max(a, 5*time.Millisecond)
 	if b > 8*a {
 		t.Errorf("4× the lines took %.1f× as long (%v vs %v): reading is not linear", float64(b)/float64(a), b, a)
+	}
+}
+
+// 「データソース」の一言（日本語）は、画面と同じ言葉を使う: Kiro の credits は credits のまま、費用は推定費用（コストと言わない）
+func TestKiroDetailUsesViewTerms(t *testing.T) {
+	k := &KiroCLI{crew: 1, crewFixed: 1, crewText: 1, crewOnly: 1, crewCr: 2, crewElse: 1}
+	d := k.Detail()
+	for _, bad := range []string{"クレジット", "コスト"} {
+		if strings.Contains(d, bad) {
+			t.Errorf("Detail() に %q: %s", bad, d)
+		}
+	}
+	if !strings.Contains(d, "credits") || !strings.Contains(d, "推定費用") {
+		t.Errorf("Detail() = %s", d)
 	}
 }

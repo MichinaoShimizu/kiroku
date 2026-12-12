@@ -252,7 +252,7 @@ async function sessionMarkdown(s){
     .sort((a, b) => a.t - b.t);
   let e = 0, cut = false;
   const flush = until => { const L = []; for (; e < ev.length && ev[e].t < until; e++){ const x = ev[e], d = x.d ? (/^https?:\/\//i.test(x.d) ? mdURL(x.d) : mdText(x.d)) : "";
-    L.push(`- ${hm(x.t)} ${mdText(t(x.l))}${d ? " — " + d : ""}`); } if (L.length) parts.push(...L, ""); };
+    L.push(`- ${hm(x.t)} ${mdText(t(mdEventLabel(x)))}${d ? " — " + d : ""}`); } if (L.length) parts.push(...L, ""); };
   items.forEach(([, rp, p], k) => { const r = texts[k]; cut = cut || r.cut; if (p.t) flush(p.t);
     parts.push(`## ${rp ? "AI" : t("You")}${p.t ? " · " + hm(p.t) : ""}`, "", r.text.trim() + (r.cut ? " …" : ""), ""); });
   flush(Infinity);
@@ -298,6 +298,7 @@ function reviewFlow(prompts, ev, n, max){
   flush(prompts.length > n ? (prompts.slice(n).find(p => p.t) || {t: Infinity}).t : Infinity);
   return L;
 }
+const mdEventLabel = x => x.m || x.l; // Markdown に出す出来事の名前（t() で読む人の言葉に。JA_TEXT にあること: TestMarkdownEventsTranslated）
 function reviewEvents(s){ // 流れの出来事のうち、振り返りに効くものを文字だけで（画面の flowEvents は HTML を作るので使わない）
   const ev = [];
   commitsOf(s).forEach(c => ev.push({t: c.t, l: c.ai ? "AI committed" : "Committed by hand", d: c.subject}));
@@ -306,7 +307,8 @@ function reviewEvents(s){ // 流れの出来事のうち、振り返りに効く
   (s.prActs || []).forEach(a => { if (actL[a.k]) ev.push({t: a.t, l: actL[a.k], d: a.ref}); });
   (s.interruptsAt || []).forEach(t => ev.push({t, l: "Interrupted"}));
   (s.compactions || []).forEach(t => ev.push({t, l: "Conversation compacted"}));
-  (s.limits || []).forEach(t => ev.push({t, l: (s.limitCredit || []).includes(t) ? "Hit a usage limit: the credit balance ran out" : "Hit a usage limit"}));
+  // クレジットが尽きたものは、振り返りのプロンプト（英語）には説明つきで、Markdown（読む人の言葉）には画面と同じ名前（m）で
+  (s.limits || []).forEach(t => ev.push((s.limitCredit || []).includes(t) ? {t, l: "Hit a usage limit: the credit balance ran out", m: "Credit balance ran out (add credits)"} : {t, l: "Hit a usage limit"}));
   s.subagents.forEach(a => { if (a.start) ev.push({t: a.start, l: "Subagent", d: a.type}); });
   return ev.filter(x => x.t).sort((a, b) => a.t - b.t);
 }

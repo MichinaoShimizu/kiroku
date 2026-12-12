@@ -3,7 +3,6 @@
 package report
 
 import (
-	"fmt"
 	"maps"
 	"math"
 	"sort"
@@ -36,12 +35,11 @@ type Day struct {
 }
 
 type Friction struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Project string   `json:"project"`
-	Start   float64  `json:"start"`
-	Score   int      `json:"score"`
-	Why     []string `json:"why"`
+	ID      string  `json:"id"`
+	Title   string  `json:"title"`
+	Project string  `json:"project"`
+	Start   float64 `json:"start"`
+	Score   int     `json:"score"` // 言い直しと中断は 1 回 2 点、プロンプトは 15 回から 5 回ごとに 1 点
 }
 
 type Heavy struct {
@@ -400,21 +398,12 @@ func Summarize(data []*core.Session, wsT, weT time.Time, commits ...gitlog.Commi
 		if !(ws <= d.Start && d.Start < we) {
 			continue
 		}
-		why, score := []string{}, 0
-		if d.Corrections > 0 {
-			why = append(why, fmt.Sprintf("言い直し %d 回", d.Corrections))
-			score += 2 * d.Corrections
-		}
-		if d.Interrupts > 0 {
-			why = append(why, fmt.Sprintf("中断 %d 回", d.Interrupts))
-			score += 2 * d.Interrupts
-		}
+		score := 2*d.Corrections + 2*d.Interrupts
 		if d.NPrompts >= 15 {
-			why = append(why, fmt.Sprintf("依頼 %d 回", d.NPrompts))
 			score += (d.NPrompts-15)/5 + 1
 		}
 		if score > 0 {
-			friction = append(friction, Friction{d.ID, d.Title, d.Project, d.Start, score, why})
+			friction = append(friction, Friction{d.ID, d.Title, d.Project, d.Start, score})
 		}
 	}
 	sort.SliceStable(friction, func(i, j int) bool { return friction[i].Score > friction[j].Score })

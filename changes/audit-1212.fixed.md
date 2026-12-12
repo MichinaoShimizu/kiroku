@@ -1,1 +1,5 @@
 - Codex: a line inside an `apply_patch` Update File section that only looks like a file header (an indented `*** Update File: …` in the changed text) is no longer counted as another edited file. The edited-file list and the added and removed lines now read headers the same way as Code changes and Codex itself
+- Japanese view: "Copy as Markdown" wrote a credit-balance limit hit in English; it now uses the screen's label (クレジット残高が尽きた（クレジットを追加）)
+- Japanese view: the Kiro Crew line under Data sources says credits and 推定費用, as the rest of the view does, instead of クレジット and コスト
+- Japanese view: the Pull requests page status reads 「最後のコミットから 3 時間」 in Japanese word order, with 「：」 after each step name; formula day counts are spaced (「7 日」); Code changes counts read 「{n} 回の編集」
+- The calendar's usage-limit mark joins the session title with " · " like the credit-balance mark, instead of parentheses

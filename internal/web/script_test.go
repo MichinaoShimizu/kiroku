@@ -870,3 +870,47 @@ func TestPRPrompt(t *testing.T) {
 		t.Errorf("PR のプロンプトが違う:\n%s", out)
 	}
 }
+
+// 「Markdown でコピー」の出来事の行は、日本語の画面では日本語で出る（session.js の reviewEvents の名前を mdEventLabel で
+// 選び、t() で引く）。前は、クレジットが尽きた上限だけ JA_TEXT にない名前で、英語のまま出ていた。
+// どの種類の出来事も 1 つずつ持つセッションで reviewEvents を動かし、出てくる名前（と push の "Pushed"）がすべて辞書にあることを確かめる。
+func TestMarkdownEventsTranslated(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node がないので省略")
+	}
+	read := func(name string) string {
+		b, err := jsFiles.ReadFile("js/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(b), "\r\n", "\n")
+	}
+	i18n, session := read("i18n.js"), read("session.js")
+	ja := regexp.MustCompile(`(?ms)^const JA_TEXT = \{.*?^\};$`).FindString(i18n)
+	ev := regexp.MustCompile(`(?ms)^function reviewEvents\(s\)\{.*?^\}$`).FindString(session)
+	lbl := regexp.MustCompile(`(?m)^const mdEventLabel = .*$`).FindString(session)
+	if ja == "" || ev == "" {
+		t.Fatal("JA_TEXT か reviewEvents が見つからない")
+	}
+	if lbl == "" {
+		t.Error("session.js に mdEventLabel がない（Markdown は出来事の名前 l をそのまま使う）")
+		lbl = "const mdEventLabel = x => x.l;"
+	}
+	code := ja + "\n" + lbl + "\n" + ev + `
+const commitsOf = s => s.commits;
+const s = {commits: [{t: 1, ai: true, subject: "a"}, {t: 2, ai: false, subject: "b"}], prAt: [{t: 3, url: "u"}],
+  prActs: [{t: 4, k: "merge"}, {t: 5, k: "approve"}, {t: 6, k: "review"}], interruptsAt: [7], compactions: [8],
+  limits: [9, 10], limitCredit: [10], subagents: [{start: 11, type: "x"}]};
+const got = reviewEvents(s).map(mdEventLabel).concat(["Pushed"]);
+if (got.length !== 12) { console.error("events: " + got.length); process.exitCode = 1; }
+for (const l of got) if (!(l in JA_TEXT)) { console.error("no Japanese: " + l); process.exitCode = 1; }
+`
+	f := filepath.Join(t.TempDir(), "mdevents.js")
+	if err := os.WriteFile(f, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, f).CombinedOutput(); err != nil {
+		t.Errorf("Markdown の出来事の名前に日本語がない:\n%s", out)
+	}
+}

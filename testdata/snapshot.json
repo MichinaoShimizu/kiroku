@@ -286,30 +286,21 @@
      "project": "app",
      "score": 4,
      "start": 1789804080,
-     "title": "カレンダー表示を足して",
-     "why": [
-      "言い直し 2 回"
-     ]
+     "title": "カレンダー表示を足して"
     },
     {
      "id": "6f8a980c-3b83-43eb-b07d-758a36bc2400",
      "project": "app",
      "score": 4,
      "start": 1790408880,
-     "title": "カレンダー表示を足して",
-     "why": [
-      "言い直し 2 回"
-     ]
+     "title": "カレンダー表示を足して"
     },
     {
      "id": "d8bda5e8-265b-4f26-8a8a-54c9c8651701",
      "project": "app",
      "score": 2,
      "start": 1790316060,
-     "title": "カレンダー表示を足して",
-     "why": [
-      "言い直し 1 回"
-     ]
+     "title": "カレンダー表示を足して"
     }
    ],
    "frictionN": 5,
@@ -4780,7 +4771,7 @@
    "where": "testdata/home/.kiro/sessions"
   },
   {
-   "detail": "うち Kiro Crew から 3 件・Crew の使用量の記録でクレジットを補った会話 1 件・Crew の使用量の記録だけにある 3 件（2.00 クレジット）",
+   "detail": "うち Kiro Crew から 3 件・Crew の使用量の記録で credits を補った会話 1 件・Crew の使用量の記録だけにある 3 件（2.00 credits）",
    "detailEn": "3 from Kiro Crew; 1 with credits filled in from Crew usage records; 3 found only in Crew usage records (2.00 credits)",
    "error": null,
    "n": 5,
@@ -5319,10 +5310,7 @@
      "project": "app",
      "score": 4,
      "start": 1789804080,
-     "title": "カレンダー表示を足して",
-     "why": [
-      "言い直し 2 回"
-     ]
+     "title": "カレンダー表示を足して"
     }
    ],
    "frictionN": 1,
@@ -5582,20 +5570,14 @@
      "project": "app",
      "score": 4,
      "start": 1790408880,
-     "title": "カレンダー表示を足して",
-     "why": [
-      "言い直し 2 回"
-     ]
+     "title": "カレンダー表示を足して"
     },
     {
      "id": "d8bda5e8-265b-4f26-8a8a-54c9c8651701",
      "project": "app",
      "score": 2,
      "start": 1790316060,
-     "title": "カレンダー表示を足して",
-     "why": [
-      "言い直し 1 回"
-     ]
+     "title": "カレンダー表示を足して"
     }
    ],
    "frictionN": 2,
@@ -5877,20 +5859,14 @@
      "project": "app",
      "score": 2,
      "start": 1790643540,
-     "title": "ログイン画面のテストを書いて",
-     "why": [
-      "言い直し 1 回"
-     ]
+     "title": "ログイン画面のテストを書いて"
     },
     {
      "id": "thr-main",
      "project": "web",
      "score": 2,
      "start": 1790643601,
-     "title": "ヘッダーのボタンの色",
-     "why": [
-      "言い直し 1 回"
-     ]
+     "title": "ヘッダーのボタンの色"
     }
    ],
    "frictionN": 2,
