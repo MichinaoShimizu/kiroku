@@ -1378,7 +1378,8 @@ func TestCodexRecordModel(t *testing.T) {
 		rec("2026-10-06T00:00:20.000Z", "r1", "gpt-5.5"),
 		rec("2026-10-06T00:00:30.000Z", "r2", "gpt-5.5"),
 		rec("2026-10-06T00:00:40.000Z", "r3", ""),
-		// 自動の承認のレビュー（guardian）の使用量は数えない（codex-auto-review の料金は公開されていない）
+		// 自動の承認のレビュー（guardian）の使用量は guardian.model（codex-auto-review、料金は公開されていない）のもの。
+		// ほかのモデルのトークンやコストには入らない
 		`{"timestamp":"2026-10-06T00:00:45.000Z","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"g1","guardian":{"parent_turn_id":"t1","model":"codex-auto-review"},"token_usage":{"input_tokens":50000,"output_tokens":500,"total_tokens":50500}}}`,
 	)
 	b := find(load(t, &Codex{Home: home}), "thr-rm")
@@ -1401,5 +1402,59 @@ func TestCodexRecordModel(t *testing.T) {
 	}
 	if s := b.Finish(15); s.Usage.Cost != core.Round(1.06+0.21, 4) {
 		t.Errorf("cost = %v, want %v", s.Usage.Cost, core.Round(1.06+0.21, 4))
+	}
+}
+
+// 自動の承認のレビュー（guardian）の使用量。ephemeral なレビュー役（guardian-v2 の sync_reviewer、guardian-v3 の会話）と
+// 非同期の採点は、依頼したスレッドの raw_response_completed（guardian つき）にしか使用量を残さないので、そこから guardian.model の
+// 料金で数える。プールしたレビュー役は自分の rollout（SubAgent(Other("guardian"))）に token_usage_record も書くので、
+// 同じ response_id は重ねて数えない。形の違う行（使用量やモデルのないもの）は数えない。
+func TestCodexGuardianUsage(t *testing.T) {
+	home := t.TempDir()
+	guard := func(ts, rid, model, usage string) string {
+		return `{"timestamp":"` + ts + `","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"` + rid +
+			`","guardian":{"parent_turn_id":"t1","model":"` + model + `","incomplete_error":false},"token_usage":` + usage + `}}`
+	}
+	const u = `{"input_tokens":100000,"cached_input_tokens":0,"output_tokens":1000,"reasoning_output_tokens":0,"total_tokens":101000}`
+	writeCodex(t, home, "thr-g",
+		`{"timestamp":"2026-10-06T02:00:00.000Z","type":"session_meta","payload":{"id":"thr-g","timestamp":"2026-10-06T02:00:00.000Z","cwd":"/Users/me/web"}}`,
+		`{"timestamp":"2026-10-06T02:00:01.000Z","type":"turn_context","payload":{"model":"gpt-6-sol"}}`,
+		`{"timestamp":"2026-10-06T02:00:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"直して"}}`,
+		`{"timestamp":"2026-10-06T02:00:10.000Z","type":"token_usage_record","payload":{"thread_id":"thr-g","response_id":"r1","model":"gpt-6-sol","usage":`+u+`}}`,
+		// ephemeral なレビュー役の応答（rollout は親のこの行だけ）
+		guard("2026-10-06T02:00:20.000Z", "g-eph", "gpt-5.5", u),
+		guard("2026-10-06T02:00:21.000Z", "g-eph", "gpt-5.5", u), // 同じ応答の書き直しは 1 回
+		// プールしたレビュー役の応答（自分の rollout の token_usage_record にもある）
+		guard("2026-10-06T02:00:30.000Z", "g-pool", "gpt-5.5", u),
+		// 形の違うもの: 使用量がない・モデルがない・guardian がない
+		`{"timestamp":"2026-10-06T02:00:40.000Z","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"g-x","guardian":{"parent_turn_id":"t1","model":"gpt-5.5"},"token_usage":null}}`,
+		guard("2026-10-06T02:00:41.000Z", "g-y", "", u),
+		`{"timestamp":"2026-10-06T02:00:42.000Z","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"g-z","token_usage":`+u+`}}`,
+	)
+	writeCodex(t, home, "thr-gr",
+		`{"timestamp":"2026-10-06T02:00:25.000Z","type":"session_meta","payload":{"id":"thr-gr","parent_thread_id":"thr-g","timestamp":"2026-10-06T02:00:25.000Z","cwd":"/Users/me/web","source":{"subagent":{"other":"guardian"}}}}`,
+		`{"timestamp":"2026-10-06T02:00:25.100Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"thr-gr","thread_settings":{"model":"gpt-5.5"}}}`,
+		`{"timestamp":"2026-10-06T02:00:26.000Z","type":"turn_context","payload":{"model":"gpt-5.5"}}`,
+		`{"timestamp":"2026-10-06T02:00:30.000Z","type":"token_usage_record","payload":{"thread_id":"thr-gr","response_id":"g-pool","model":"gpt-5.5","usage":`+u+`}}`,
+	)
+	p := find(load(t, &Codex{Home: home}), "thr-g")
+	if p == nil {
+		t.Fatal("thr-g がない")
+	}
+	tokens := map[string]float64{}
+	for _, e := range p.Usage.Events() {
+		tokens[e.Model] += e.U.In
+	}
+	// 親: r1（gpt-6-sol）と ephemeral の g-eph（gpt-5.5）を 1 回ずつ。g-pool はレビュー役の rollout で数える
+	if tokens["gpt-6-sol"] != 100000 || tokens["gpt-5.5"] != 100000 || len(tokens) != 2 {
+		t.Errorf("親のモデルごとの入力 = %v, want gpt-6-sol 100000・gpt-5.5 100000", tokens)
+	}
+	s := p.Finish(15)
+	// gpt-6-sol: 0.1M*2 + 0.001M*10 = 0.21。gpt-5.5: 0.1M*5 + 0.001M*30 = 0.53
+	if want := core.Round(0.21+0.53, 4); s.Usage.Cost != want {
+		t.Errorf("親の cost = %v, want %v", s.Usage.Cost, want)
+	}
+	if len(s.Subagents) != 1 || s.Subagents[0].Usage.In != 100000 || s.Subagents[0].Usage.Cost != 0.53 {
+		t.Errorf("サブエージェント = %+v, want g-pool の 1 回（in 100000・cost 0.53）", s.Subagents)
 	}
 }

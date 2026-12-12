@@ -93,6 +93,7 @@ type codexFile struct {
 	start                 *float64
 	b                     *core.Builder
 	events                []core.Event
+	guardian              []codexGuardian    // 自動の承認のレビュー（guardian）の使用量（raw_response_completed）。読み終えてから重ならないものを events に足す
 	windows               map[string]float64 // モデルごとの model_context_window（いちばん大きい値）
 	skip                  codexSkip
 	startOrdinal          float64    // skip が codexSkipOrdinal のとき、自分の最初の行の ordinal
@@ -308,6 +309,22 @@ func codexTier(p core.Obj, id string) (string, bool) {
 		return "", false
 	}
 	return core.ServiceTier(core.Str(ts["service_tier"])), true
+}
+
+// codexGuardian は、自動の承認のレビュー（guardian）の応答 1 回分の使用量。id は response_id。
+type codexGuardian struct {
+	id string
+	ev core.Event
+}
+
+// codexGuardianUsage は、guardian の帰属（guardian.model）と使用量のある raw_response_completed の、応答 ID・モデル・使用量。
+// Codex はレビュー役の応答ごとに、依頼したスレッドの rollout へこの行を書く（session/mod.rs の forward_guardian_usage、
+// guardian-v2 の非同期の採点は record_guardian_usage）。guardian のない raw_response_completed は rollout に残らない
+// （rollout の policy.rs）。形が違うもの（応答 ID・モデル・使用量のどれかがない）は ok が false で、数えない。
+func codexGuardianUsage(p core.Obj) (id, model string, u core.Obj, ok bool) {
+	g := core.Map(p["guardian"])
+	id, model, u = core.Str(p["response_id"]), core.Str(g["model"]), core.Map(p["token_usage"])
+	return id, model, u, g != nil && id != "" && model != "" && u != nil
 }
 
 // codexClaim は Codex のスレッドの Claim の鍵（core.Builder.Claim）。Kiro Crew の Codex の backend の会話（ACP の会話 ID がスレッド ID）は、
@@ -571,6 +588,10 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 	var errs fileErrs
 	var all []*codexFile
 	var fm core.Format // 形の手がかり（kiroku serve --check の「Format check」）。このまとまりで最初に出すセッションに付ける
+	// unitRecords は、このまとまりのどれかのファイルの token_usage_record の response_id。プールしたレビュー役（guardian）は
+	// 自分の rollout（サブエージェント）に token_usage_record を書き、同じ応答を依頼したスレッドにも raw_response_completed で書くので、
+	// そちらにある応答は raw_response_completed から数えない
+	unitRecords := map[string]bool{}
 	for _, chain := range c.codexChains(u.Files) {
 		cf := &codexFile{path: chain[len(chain)-1].path, windows: map[string]float64{}}
 		var userMsgs, fallback []codexMsg
@@ -728,6 +749,13 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 					} else {
 						countMeas = append(countMeas, codexMeasures(t, core.Map(info["last_token_usage"]), core.NumOr0(info["model_context_window"]))...)
 					}
+				case "raw_response_completed":
+					// 自動の承認のレビュー（guardian）の応答の使用量。guardian.model（レビュー役が実際に使ったモデル）の料金にする。
+					// 読み終えてから、レビュー役の rollout の token_usage_record と同じ応答を除いて足す
+					s.Agent(t)
+					if id, model, u, ok := codexGuardianUsage(p); ok {
+						cf.guardian = append(cf.guardian, codexGuardian{id: id, ev: codexEvent(t, model, "", codexTokens(u), true)})
+					}
 				case "thread_settings_applied": // スレッドの設定（全部を書き直す）。サービスティアはここにしかない
 					s.Agent(t)
 					if tier, ok := codexTier(p, cf.id); ok {
@@ -798,6 +826,9 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 					return
 				}
 				records[id] = true
+				if id != "" {
+					unitRecords[id] = true
+				}
 				if cutEvents < 0 {
 					cutEvents, cutMeas = len(fromCounts), len(countMeas)
 				}
@@ -950,6 +981,17 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 		cf.events = pending
 		cf.title = u.Tag
 		all = append(all, cf)
+	}
+	// guardian の使用量は、レビュー役の rollout（token_usage_record）にない応答だけを、1 回ずつ足す
+	seenGuardian := map[string]bool{}
+	for _, cf := range all {
+		for _, g := range cf.guardian {
+			if !unitRecords[g.id] && !seenGuardian[g.id] {
+				seenGuardian[g.id] = true
+				cf.events = append(cf.events, g.ev)
+			}
+		}
+		cf.guardian = nil
 	}
 	// サブエージェントのファイルは親のセッションにまとめる
 	byID := map[string]*codexFile{}
@@ -1107,7 +1149,7 @@ var (
 		"collab_agent_spawn_begin": true, "collab_agent_spawn_end": true, "collab_agent_interaction_begin": true, "collab_agent_interaction_end": true,
 		"collab_waiting_begin": true, "collab_waiting_end": true, "collab_close_begin": true, "collab_close_end": true,
 		"thread_goal_updated": true, "sub_agent_activity": true,
-		// 自動の承認のレビュー（guardian）の応答の使用量。モデル（codex-auto-review）の料金が公開されていないので数えない
+		// 自動の承認のレビュー（guardian）の応答の使用量（guardian のあるものだけ残る）。上の handle で読む
 		"raw_response_completed": true,
 	}
 	// codexItems の 1 段めは読むもの、残りはわざと読まないもの

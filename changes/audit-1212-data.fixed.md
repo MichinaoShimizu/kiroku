@@ -1,0 +1,1 @@
+- Codex: automatic approval review (guardian) usage that is only in the requesting thread's rollout (ephemeral reviewers and the async scorer) is now counted, priced at the reviewer's model, and a pooled reviewer's response is counted once
