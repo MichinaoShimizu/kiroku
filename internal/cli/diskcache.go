@@ -247,8 +247,7 @@ func openDiskCache(dir string, gap int, prices string, keep map[string]bool, log
 		build += "+" + hex.EncodeToString(h[:])
 	}
 	// 時間帯のない時刻はローカル時刻として読むので、時間帯が変わったら使わない
-	zone, off := time.Now().Zone()
-	build += fmt.Sprintf("+tz=%s/%s/%d", os.Getenv("TZ"), zone, off)
+	build += "+tz=" + os.Getenv("TZ") + "/" + zoneKey(time.Local, time.Now())
 	if _, err := os.Lstat(dir); err == nil { // 前からあって、ほかの人も開けるフォルダも自分だけにする（書かないときも）
 		if err := cacheFolder(dir); err != nil {
 			return notSaving(err.Error())
@@ -761,4 +760,26 @@ func restoreEmpty(root reflect.Value, marks [][]int) bool {
 		}
 	}
 	return true
+}
+
+// zoneKey は、時間帯の決まり（2000 年から 2 年先までの、切り替わりの時刻とそのときの UTC からのずれ）の指紋。
+// 今の略称とずれだけでは、冬の Denver と Phoenix（どちらも MST、-7 時間）のように夏の決まりが違う時間帯を
+// 同じとみなし、ほかの時間帯で読んだ時刻をそのまま使ってしまう。略称は入れない（同じ決まりの London と Lisbon は同じ）。
+func zoneKey(loc *time.Location, now time.Time) string {
+	h := sha256.New()
+	t, end := time.Date(2000, 1, 1, 0, 0, 0, 0, loc), now.AddDate(2, 0, 0)
+	for i := 0; i < 200 && t.Before(end); i++ { // 年に 2 回の切り替えで 60 回ほど。決まりがおかしくても止まるように上限を置く
+		_, off := t.Zone()
+		start, next := t.ZoneBounds()
+		var s int64
+		if !start.IsZero() {
+			s = start.Unix()
+		}
+		fmt.Fprintf(h, "%d/%d;", s, off)
+		if next.IsZero() || !next.After(t) {
+			break
+		}
+		t = next
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }

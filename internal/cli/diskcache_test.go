@@ -379,3 +379,28 @@ func TestDiskCacheZoneDirAndValues(t *testing.T) {
 		t.Error("rejected an ordinary session")
 	}
 }
+
+// ディスクのキャッシュは、時間帯の決まりが違えば使わない。冬の Denver と Phoenix は略称（MST）もずれ（-7 時間）も同じだが、
+// 夏は違うので、ローカル時刻として読んだ時刻が変わる。前は今の略称とずれだけで見ていて、同じキャッシュを使っていた（G-10）
+func TestZoneKeyTellsRulesApart(t *testing.T) {
+	winter := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	key := func(name string) string {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return zoneKey(loc, winter)
+	}
+	if key("America/Denver") == key("America/Phoenix") {
+		t.Error("Denver と Phoenix が同じ鍵")
+	}
+	if key("America/Denver") != key("America/Boise") {
+		t.Error("同じ決まりの Denver と Boise が違う鍵")
+	}
+	if key("Europe/London") != key("Europe/Lisbon") {
+		t.Error("同じ決まりの London と Lisbon が違う鍵（略称は入れない）")
+	}
+	if key("UTC") == key("Europe/London") {
+		t.Error("UTC と London が同じ鍵")
+	}
+}

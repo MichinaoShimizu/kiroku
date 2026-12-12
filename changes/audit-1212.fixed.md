@@ -3,3 +3,4 @@
 - Japanese view: the Kiro Crew line under Data sources says credits and 推定費用, as the rest of the view does, instead of クレジット and コスト
 - Japanese view: the Pull requests page status reads 「最後のコミットから 3 時間」 in Japanese word order, with 「：」 after each step name; formula day counts are spaced (「7 日」); Code changes counts read 「{n} 回の編集」
 - The calendar's usage-limit mark joins the session title with " · " like the credit-balance mark, instead of parentheses
+- `kiroku serve`: the cache for a faster start is no longer reused after the computer moves to a time zone that shares today's abbreviation and offset but has other daylight-saving rules (Denver and Phoenix in winter), which could put times without a zone in the wrong hour
