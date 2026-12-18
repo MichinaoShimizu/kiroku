@@ -8,10 +8,11 @@ const modOn = () => !!(META && META.models && Array.isArray(META.models.catalog)
 const MOD_PARTS = ["in", "out", "cw", "cw1h", "cr"];
 const modNum = v => typeof v === "number" && isFinite(v) && v >= 0 ? v : 0;
 const modRates = m => Array.isArray(m && m.rates) && m.rates.length === 5 ? m.rates.map(modNum) : null;
+const modOK = m => m && typeof m.id === "string" && [1, 2, 3, 4].includes(m.class) && typeof m.provider === "string" && !!modRates(m); // 形の合う行だけ（Go が作るが、念のため）
 // modData は、図と表に使う形にまとめる。use の行は料金表のキー（key）ごとに足す（同じモデルの日付の付いた ID などを 1 つに）
 // 直近の日数は、画面の時計（nowMs。デモの時刻ずらしと、期間だけのファイルも同じ）の今日から数える。今日を含めて days 日
 function modData(){
-  const M = META.models, days = modNum(M.days) || 30, cat = M.catalog.filter(m => m && typeof m.id === "string" && modRates(m));
+  const M = META.models, days = modNum(M.days) || 30, cat = M.catalog.filter(modOK);
   const to = nowMs() / 1000, from = addDays(today0(), -(days - 1)).getTime() / 1000;
   const use = Array.isArray(M.use) ? M.use.filter(u => u && typeof u.model === "string" && modNum(u.day) >= from && modNum(u.day) < to) : [];
   const by = new Map(), un = new Map(), keyOf = new Map();
@@ -45,23 +46,25 @@ function modFit(m){
     reasoning: [t("Problems that need long, careful reasoning"), t("Interactive work: slow, and the price per token is very high")],
     security: [t("Security work (the provider's specialized model)"), t("General coding: priced above general models in the same position")],
     coding: [t("Coding agents (tuned for coding)"), t("Work other than coding")],
-  }[m.kind];
-  if (K) return K;
-  return {
+  }, k = typeof m.kind === "string" && Object.hasOwn(K, m.kind) ? K[m.kind] : null; // 決まった値だけを引く（"__proto__" などを表の名前に取らない）
+  if (k) return k;
+  const C = {
     4: [t("The hardest, longest tasks: design across many files, difficult debugging, work that must be right the first time"), t("Routine edits and quick questions: the highest price, and often slower")],
     3: [t("Coding that needs strong reasoning: features, refactors, reviews"), t("High-volume or simple tasks where a cheaper model is enough")],
     2: [t("Most everyday tasks at a lower price: edits, tests, explanations"), t("The hardest problems, where a stronger model saves retries")],
     1: [t("Fast, high-volume, simple tasks: summaries, classification, small edits, subagents"), t("Complex reasoning and large changes")],
-  }[m.class] || ["", ""];
+  };
+  return Object.hasOwn(C, m.class) ? C[m.class] : ["", ""];
 }
 const MOD_KIND = () => ({reasoning: t("Deep reasoning"), security: t("Security"), coding: t("Coding")});
+const modKind = m => { const K = MOD_KIND(); return typeof m.kind === "string" && Object.hasOwn(K, m.kind) ? K[m.kind] : ""; };
 const modName = id => String(id).replace(/^claude-/, "");
 const modX = v => v >= 10 ? `×${Math.round(v)}` : v >= 1 ? `×${v.toFixed(1)}` : `×${v.toFixed(2)}`;
 const modP = v => v >= 10 ? `$${Math.round(v)}` : v >= 1 ? `$${Number.isInteger(v) ? v : v.toFixed(1)}` : v >= 0.1 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`; // 100 万トークンあたりの料金
 const modWin = w => !w ? "—" : w >= 1e6 ? `${w / 1e6}M` : `${Math.round(w / 1e3)}K`;
 // modMap は、価格（横・対数）とラインナップの位置（縦）の図。点の大きさは直近の推定費用の割合、よく使った上位は輪と順位で強調する
 function modMap(D){
-  const xs = D.list.filter(x => x.eff > 0); if (!xs.length) return "";
+  const xs = D.list.filter(x => x.eff > 1e-6); if (!xs.length) return ""; // 料金が 0 のもの（--prices で 0 にしたものなど）は対数の軸に置けない
   const W = 780, H = 380, L = 112, R = 28, T = 20, B = 52, lo = Math.log10(Math.min(...xs.map(x => x.eff)) / 1.6), hi = Math.log10(Math.max(...xs.map(x => x.eff)) * 1.6);
   const X = v => L + (W - L - R) * (Math.log10(v) - lo) / ((hi - lo) || 1), band = (H - T - B) / 4, Yc = c => T + band * (4 - c) + band / 2;
   const ticks = [0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100, 300].filter(v => Math.log10(v) >= lo && Math.log10(v) <= hi);
@@ -86,7 +89,7 @@ function modMap(D){
   const dots = place.sort((a, b) => (a.rank ? 1 : 0) - (b.rank ? 1 : 0) || share(b) - share(a)).map(x => {
     const top = x.rank && x.rank <= MODEL_TOP, r = rad(x), pc = Math.round(share(x) * 100);
     const cls = `mdd ${x.m.provider === "Anthropic" ? "mda" : "mdo"}${x.rank ? " used" : ""}${top ? " top" : ""}${isMain(x) ? " main" : ""}`;
-    const tip = tipAttr(modName(x.m.id), `${x.m.provider} · ${MOD_CLASS()[x.m.class]}${x.m.kind ? ` · ${MOD_KIND()[x.m.kind]}` : ""}`, t("{p} per 1M tokens on your mix", {p: modP(x.eff)}), D.main && !isMain(x) ? t("{x} your main model", {x: modX(x.eff / D.main.eff)}) : "",
+    const tip = tipAttr(modName(x.m.id), `${x.m.provider} · ${MOD_CLASS()[x.m.class]}${modKind(x.m) ? ` · ${modKind(x.m)}` : ""}`, t("{p} per 1M tokens on your mix", {p: modP(x.eff)}), D.main && !isMain(x) ? t("{x} your main model", {x: modX(x.eff / D.main.eff)}) : "",
       x.a ? t("Last {n} days: {cost} ({pc}% of cost), {r} responses", {n: D.days, cost: usd(x.a.cost), pc, r: commas(x.a.responses)}) : t("Not used in the last {n} days", {n: D.days}));
     const L0 = labAt.get(x), lab = L0 ? `<text class="mdl${top ? " top" : ""}" x="${(x.cx + (L0.right ? r + 5 : -r - 5)).toFixed(1)}" y="${L0.y.toFixed(1)}" text-anchor="${L0.right ? "start" : "end"}">${esc(L0.text)}</text>` : "";
     return `<g class="${cls}"><circle cx="${x.cx.toFixed(1)}" cy="${x.cy.toFixed(1)}" r="${r.toFixed(1)}"${tip}/>${lab}</g>`; }).join("");
@@ -108,7 +111,7 @@ function modTable(D){
     const last = x.a ? `${x.a.cost > 0 ? `<b>${esc(usd(x.a.cost))}</b>${D.tot.cost > 0 ? ` <span class="mdpc">${pc}%</span>` : ""}` : ""}<span class="mdsub">${esc([x.a.responses ? t("{r} responses", {r: commas(x.a.responses)}) : "", x.a.sessions ? plural(x.a.sessions, "session") : ""].filter(Boolean).join(" · "))}</span>${x.a.responses && x.a.cost > 0 ? `<span class="mdsub">${esc(t("{c} per response", {c: usd(x.a.cost / x.a.responses)}))}</span>` : ""}${x.a.credits ? `<span class="${x.a.cost > 0 ? "mdsub" : ""}">${esc(cr(x.a.credits))}</span>` : ""}`
       : `<span class="prnone">—</span>`;
     return `<tr class="${top ? "mdtop" : x.rank ? "mdused" : ""}"><th scope="row"><span class="mdn">${top ? `<span class="mdrk">#${x.rank}</span>` : ""}<span class="mono">${esc(modName(m.id))}</span></span><span class="mdsub">${esc(m.provider)}${m.current ? "" : ` · ${esc(m.retired ? t("retired {d}", {d: m.retired}) : t("older version"))}`}</span></th>${td(1, "mdnum mdlast", last)}
-      ${td(2, "", `${esc(MOD_CLASS()[m.class] || "—")}${m.kind ? `<span class="mdsub">${esc(MOD_KIND()[m.kind])}</span>` : ""}`)}${td(3, "mdnum", esc(modWin(modNum(m.window))))}
+      ${td(2, "", `${esc(MOD_CLASS()[m.class] || "—")}${modKind(m) ? `<span class="mdsub">${esc(modKind(m))}</span>` : ""}`)}${td(3, "mdnum", esc(modWin(modNum(m.window))))}
       ${td(4, "mdnum", `${esc(modP(r[0]))} / ${esc(modP(r[1]))}<span class="mdsub">${esc(t("cache read {p}", {p: modP(r[4])}))}</span>${long}`)}
       ${td(5, "mdnum", `<b>${esc(modP(x.eff))}</b>`)}${td(6, "mdnum", mult)}${td(7, "mdfit", esc(good))}${td(8, "mdfit", esc(bad))}</tr>`; };
   // 使ったモデルを表に、使っていない現行のモデルはたたんだ表に（狭い画面でページが長くなりすぎないように）
@@ -128,7 +131,7 @@ function modSay(D){
   const top = D.list.filter(x => x.rank && x.rank <= MODEL_TOP), pcTop = D.tot.cost > 0 ? Math.round(top.reduce((s, x) => s + (x.a ? x.a.cost : 0), 0) * 100 / D.tot.cost) : null;
   const s = pc == null ? t("Last {n} days: you used {m} the most", {n: D.days, m: modName(n1.m.id)})
     : t("Last {n} days: {m} is {pc}% of estimated cost; the {k} you used most are {pk}%", {n: D.days, m: modName(n1.m.id), pc, k: top.length, pk: pcTop});
-  const alt = D.list.filter(x => x.m.current && !x.m.kind && x.m.provider === n1.m.provider && x.m.class === n1.m.class - 1).sort((a, b) => b.eff - a.eff)[0];
+  const alt = D.list.filter(x => x.m.current && !modKind(x.m) && x.m.provider === n1.m.provider && x.m.class === n1.m.class - 1 && x.eff > 1e-6).sort((a, b) => b.eff - a.eff)[0];
   const then = alt && n1.eff > 0 ? t("The same token mix on {m} ({pos}, one position lower) would be {x} the price ({c} for these {n} days instead of {now})", {m: modName(alt.m.id), pos: MOD_CLASS()[alt.m.class], x: modX(alt.eff / n1.eff), c: usd(n1.a ? n1.a.cost * alt.eff / n1.eff : 0), n: D.days, now: usd(n1.a ? n1.a.cost : 0)}) : "";
   return say(s, then);
 }

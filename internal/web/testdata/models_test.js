@@ -44,3 +44,11 @@ assert(!E.own && E.used.length === 0 && Math.abs(E.list.find(x => x.m.id === "cl
 // 使っていない現行のモデルは、たたんだ表に
 META.models.use = [{day: day(0), model: "claude-opus-5-5", key: "claude-opus-5-5", cost: 1, responses: 1, in: 1, out: 1, cw: 0, cw1h: 0, cr: 0}];
 { const h = modTable(modData()); assert(/<details class="mdmore">/.test(h) && h.indexOf("opus-5-5") < h.indexOf("<details") && h.indexOf("sonnet-5-5") > h.indexOf("<details"), "unused current models are in the folded table"); }
+// 形の合わない行（作り込んだ META）でも描け、モデル ID の文字は文字のまま
+META.models.catalog.push({id: "claude-x\"><img src=x>", provider: "Anthropic", class: 2, kind: "__proto__", rates: [1, 1, 1, 1, 1], current: true},
+  {id: "nan-class", provider: "OpenAI", class: "x", rates: [1, 1, 1, 1, 1], current: true}, {id: "zero", provider: "OpenAI", class: 1, rates: [0, 0, 0, 0, 0], current: true});
+META.models.use.push({day: day(0), model: "\u202e" + "A".repeat(5000), key: "", credits: 1, responses: 1});
+try { const F = modData(), h = modMap(F) + modTable(F) + modUnpriced(F) + modSay(F);
+  assert(!/<img/.test(h) && !/nan-class/.test(h) && !/NaN/.test(h), "odd catalog rows are dropped or escaped");
+  assert(!F.list.some(x => x.m.id === "zero" && /cx=/.test(modMap({...F, list: [x]}))), "a model priced 0 is not on the log axis");
+} catch(e){ assert(false, "odd catalog rows throw: " + e.message); }

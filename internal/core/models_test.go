@@ -70,3 +70,22 @@ func TestModelKey(t *testing.T) {
 		}
 	}
 }
+
+// --prices で足した、モデル ID の形でないキーは一覧に入れない（画面はエスケープするが、一覧の ID は ID の形に限る）。
+func TestModelCatalogIDs(t *testing.T) {
+	bad := `claude-opus-9"><img src=x>`
+	Prices[bad] = [5]float64{1, 1, 1, 1, 1}
+	Prices["claude-opus-9"] = [5]float64{1, 1, 1, 1, 1}
+	defer delete(Prices, bad)
+	defer delete(Prices, "claude-opus-9")
+	ok := false
+	for _, m := range ModelCatalog() {
+		if m.ID == bad {
+			t.Errorf("%q が一覧に入った", bad)
+		}
+		ok = ok || m.ID == "claude-opus-9" && m.Current
+	}
+	if !ok {
+		t.Error("claude-opus-9 が opus の最新にならない")
+	}
+}

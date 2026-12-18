@@ -663,7 +663,7 @@ body:is([data-view="prs"],[data-view="mod"]) .wk .nav,body:is([data-view="prs"],
 .mdtable{width:100%;border-collapse:collapse;font-size:var(--fs-sm);border:1px solid var(--rule-2)}
 .mdtable th,.mdtable td{border:1px solid var(--rule-2);padding:10px 12px;vertical-align:top;text-align:left;line-height:1.55}
 .mdtable thead th{font-weight:600;font-size:var(--fs-xs);color:var(--ink-2);background:var(--surface-2);padding:8px 12px;white-space:nowrap}
-.mdtable th[scope="row"]{font-weight:400}.mdtable th[scope="row"] .mono{white-space:nowrap}
+.mdtable th[scope="row"]{font-weight:400}.mdtable th[scope="row"] .mono{overflow-wrap:anywhere}
 .mdtable td.mdfit{min-width:170px}.mdtable td.mdlast{min-width:150px}.mdtable .mdnum .mdsub{white-space:normal}
 .mdn{display:flex;align-items:center;gap:6px;font-weight:600}.mdrk{font-size:var(--fs-xs);font-weight:700;color:var(--on-acc);background:var(--acc);border-radius:6px;padding:0 5px}
 .mdsub{display:block;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-3)}
@@ -678,7 +678,8 @@ body:is([data-view="prs"],[data-view="mod"]) .wk .nav,body:is([data-view="prs"],
   .mdtable th[scope="row"],.mdtable td.mdfit{grid-column:1/-1}
   .mdtable td::before{content:attr(data-l);display:block;margin-bottom:2px;font-size:var(--fs-2xs);color:var(--ink-3)}
 }
-.mdun{margin:6px 0 0;padding-left:18px;font-size:var(--fs-sm)}
+.mdun{margin:6px 0 0;padding-left:18px;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.mdun .mono,.mdtable .mono,.mdl{unicode-bidi:isolate} /* 履歴のモデル ID の右から左への文字が、うしろの kiroku の文まで反転させないように（.chip .cn などと同じ） */
 .prpanel{margin-bottom:40px}
 .prhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .prhead h2{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--fs-xl)}.prhead h2 .ic{width:18px;height:18px;color:var(--acc)}

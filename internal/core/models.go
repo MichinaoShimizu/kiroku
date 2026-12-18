@@ -52,6 +52,8 @@ var modelFamilies = []struct {
 	{regexp.MustCompile(`^gpt-[\d.]+-nano$`), "nano", 1, ""},
 }
 
+var modelID = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
+
 var modelVersion = regexp.MustCompile(`^(?:claude-[a-z]+-|gpt-)(\d+(?:[.-]\d+)*)`)
 
 // ModelCatalog は、料金表（--prices の上書きのあと）にあるモデルのうち、系列のわかるもの。
@@ -59,6 +61,9 @@ var modelVersion = regexp.MustCompile(`^(?:claude-[a-z]+-|gpt-)(\d+(?:[.-]\d+)*)
 func ModelCatalog() []ModelInfo {
 	var out []ModelInfo
 	add := func(id, provider string, rates [5]float64) {
+		if !modelID.MatchString(id) { // --prices で足したキーも、画面に出すのはモデル ID の形のものだけ
+			return
+		}
 		for _, f := range modelFamilies {
 			if !f.re.MatchString(id) {
 				continue
