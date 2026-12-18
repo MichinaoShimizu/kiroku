@@ -637,11 +637,50 @@ dialog.wkdlg h2{margin:4px 0 12px;font-size:var(--fs-xl)}
 dialog.wkdlg .eyebrow{display:flex;align-items:center;gap:6px}
 dialog.wkdlg .fl{margin:0 0 14px}
 /* 自分に関係するプルリクエストの表（kiroku serve --prs。js/prs.js）。期間によらない「いま」の一覧なので、期間の行・カレンダー・サマリーは出さない */
-#prsv{display:none}body[data-view="prs"]:not(.srch) #prsv:not([hidden]){display:block}
-body[data-view="prs"] #tl,body[data-view="prs"] #skipcal,body[data-view="prs"] #review,body[data-view="prs"] #legend,body[data-view="prs"] #fnote,body[data-view="prs"] #kpis{display:none}
-body[data-view="prs"] .wk .lbl,body[data-view="prs"] #prev,body[data-view="prs"] #next,body[data-view="prs"] #today,body[data-view="prs"] .control-group:has(#mode){display:none}
-body[data-view="prs"] .wk .nav,body[data-view="prs"] .wk .nav .view-controls{margin-left:0}
-#prtab[hidden]{display:none}
+#prsv,#modv{display:none}body[data-view="prs"]:not(.srch) #prsv:not([hidden]),body[data-view="mod"]:not(.srch) #modv:not([hidden]){display:block}
+body:is([data-view="prs"],[data-view="mod"]) :is(#tl,#skipcal,#review,#legend,#fnote,#kpis){display:none}
+body:is([data-view="prs"],[data-view="mod"]) :is(.wk .lbl,#prev,#next,#today,.control-group:has(#mode)){display:none}
+body:is([data-view="prs"],[data-view="mod"]) .wk .nav,body:is([data-view="prs"],[data-view="mod"]) .wk .nav .view-controls{margin-left:0}
+#prtab[hidden],#modtab[hidden]{display:none}
+/* モデル（js/models.js）：価格 × ラインナップの位置の図と表。直近 30 日によく使った上位は、図では輪と順位、表では行の地と順位で強調する（色だけに頼らない） */
+.mdpanel .isay{margin-top:14px}
+.mdmap{margin:14px 0 4px;overflow-x:auto}.mdmap svg{width:100%;max-width:980px;height:auto;display:block}@media (max-width:700px){.mdmap svg{min-width:640px}} /* 狭い画面では縮めずに横に動かす（字が読める大きさのまま） */
+.mdnote{margin-top:6px}
+.mdmore{margin-top:14px}.mdmore>summary{display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;font-size:var(--fs-md);color:var(--ink-2);list-style:none}.mdmore>summary::-webkit-details-marker{display:none}.mdmore .dsc{width:12px;height:12px;stroke:var(--ink-3);fill:none;stroke-width:1.8;transition:transform .2s var(--ease)}.mdmore[open] .dsc{transform:rotate(90deg)}
+.mdmap .mdxt{text-anchor:middle}.mdax{fill:var(--ink-3);font-size:var(--fs-xs);text-anchor:middle}
+.mdd circle{stroke-width:1.5}
+.mdd.mda circle{fill:color-mix(in srgb,var(--c1) 22%,transparent);stroke:var(--c1)}.mdd.mdo circle{fill:color-mix(in srgb,var(--c2) 22%,transparent);stroke:var(--c2)}
+.mdd:not(.used) circle{fill:none;stroke-dasharray:2 2;opacity:.8}.mdd circle{pointer-events:all} /* 塗りのない点でも、触れればツールチップが出るように */
+.mdd.used circle{fill-opacity:1}.mdd.used.mda circle{fill:color-mix(in srgb,var(--c1) 55%,transparent)}.mdd.used.mdo circle{fill:color-mix(in srgb,var(--c2) 55%,transparent)}
+.mdd.top circle{stroke:var(--acc);stroke-width:3}
+.mdl{fill:var(--ink-3);font-size:var(--fs-xs);font-family:var(--mono)}.mdd.used .mdl{fill:var(--ink-2)}.mdl.top{fill:var(--ink);font-weight:700;font-size:var(--fs-sm)}
+.mdref{stroke:var(--acc);stroke-dasharray:4 3;opacity:.7}.mdrefl{fill:var(--acc-ink);font-size:var(--fs-xs)}
+.mdkey{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;font-size:var(--fs-xs);color:var(--ink-2)}.mdkey span{display:inline-flex;align-items:center;gap:6px}
+.mdk{display:inline-block;width:10px;height:10px;border-radius:50%;border:1.5px solid}
+.mdk.mda{border-color:var(--c1);background:color-mix(in srgb,var(--c1) 55%,transparent)}.mdk.mdo{border-color:var(--c2);background:color-mix(in srgb,var(--c2) 55%,transparent)}
+.mdk.used{border-color:var(--ink-3);background:color-mix(in srgb,var(--ink-3) 55%,transparent)}.mdk.top{border:3px solid var(--acc)}.mdk.off{border:1.5px dashed var(--ink-3)}
+.mdscroll{overflow-x:auto;margin-top:18px}
+.mdtable{width:100%;border-collapse:collapse;font-size:var(--fs-sm);border:1px solid var(--rule-2)}
+.mdtable th,.mdtable td{border:1px solid var(--rule-2);padding:10px 12px;vertical-align:top;text-align:left;line-height:1.55}
+.mdtable thead th{font-weight:600;font-size:var(--fs-xs);color:var(--ink-2);background:var(--surface-2);padding:8px 12px;white-space:nowrap}
+.mdtable th[scope="row"]{font-weight:400}.mdtable th[scope="row"] .mono{overflow-wrap:anywhere}
+.mdtable td.mdfit{min-width:170px}.mdtable td.mdlast{min-width:150px}.mdtable .mdnum .mdsub{white-space:normal}
+.mdperf thead th{white-space:normal;vertical-align:bottom}.mdperf th[scope="row"]{min-width:150px}
+.mdn{display:flex;align-items:center;gap:6px;font-weight:600}.mdrk{font-size:var(--fs-xs);font-weight:700;color:var(--on-acc);background:var(--acc);border-radius:6px;padding:0 5px}
+.mdsub{display:block;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-3)}
+.mdnum{font-variant-numeric:tabular-nums;white-space:nowrap}.mdpc{color:var(--acc-ink);font-weight:600}
+.mdtable tr.mdtop>*{background:var(--acc-soft)}.mdtable tr.mdtop>th{box-shadow:inset 3px 0 0 var(--acc)}
+@media (max-width:820px){ /* 狭い画面では 1 行を 1 枚のカードに。値の上に欄の名前（data-l）を出す */
+  .mdscroll{overflow:visible}.mdtable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .mdtable{border:0}.mdtable,.mdtable tbody{display:block}
+  .mdtable tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;border:1px solid var(--rule-2);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+  .mdtable tr.mdtop{background:var(--acc-soft);border-color:var(--acc)}.mdtable tr.mdtop>*{background:none;box-shadow:none}
+  .mdtable th,.mdtable td{display:block;border:0;padding:0;min-width:0!important;white-space:normal}
+  .mdtable th[scope="row"],.mdtable td.mdfit{grid-column:1/-1}
+  .mdtable td::before{content:attr(data-l);display:block;margin-bottom:2px;font-size:var(--fs-2xs);color:var(--ink-3)}
+}
+.mdun{margin:6px 0 0;padding-left:18px;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.mdun .mono,.mdtable .mono,.mdl{unicode-bidi:isolate} /* 履歴のモデル ID の右から左への文字が、うしろの kiroku の文まで反転させないように（.chip .cn などと同じ） */
 .prpanel{margin-bottom:40px}
 .prhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .prhead h2{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--fs-xl)}.prhead h2 .ic{width:18px;height:18px;color:var(--acc)}

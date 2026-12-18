@@ -47,6 +47,7 @@ var scripts = []string{
 	"git.js",        // 詳細：コミット・push・PR
 	"session.js",    // 詳細：セッション・プロンプトの流れ
 	"prs.js",        // 自分に関係するプルリクエストの一覧（kiroku serve --prs）
+	"models.js",     // モデル：料金と位置の図、直近の自分の使い方
 	"events.js",     // ボタンとキーの操作
 	"boot.js",       // 起動
 	"live.js",       // kiroku serve の自動更新
