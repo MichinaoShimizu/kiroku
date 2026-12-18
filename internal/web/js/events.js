@@ -33,10 +33,11 @@ function setMode(m){ if (m === "month" && META.scope && META.scope.mode === "wee
   st.mode = m; st.sel = null; st.animate = true; render(); scrollToWork(); navPush(); }
 document.querySelectorAll("#mode button[data-v]").forEach(b => b.onclick = e => { setMode(b.dataset.v); if (e.detail) b.blur(); }); // マウスで押したら、フォーカスを外す（←→ で期間を動かせるように）
 /* 表示：カレンダーかサマリー。広い画面ではページ全体を画面に固定し、選んだほうだけが中でスクロールする（ページとカレンダーの二重のスクロールをなくす） */
+const VIEW_CYCLE = () => ["cal", "sum", ...(prsOn() ? ["prs"] : []), ...(modOn() ? ["mod"] : [])]; // V で回る表示の順
 function showView(){ document.body.dataset.view = st.view;
   document.querySelectorAll("#view button[data-v]").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === st.view)); }
 function setView(v, focus){ if (v === st.view) return; st.view = v; showView(); navPush();
-  const m = $("main"); if (m) m.scrollTop = 0; if (v === "cal") scrollToWork(); else if (v === "prs") prsShow(); else skBack($("#review")); // サンキーの名前の札は、見えているときにしか測れない（隠れたまま描いたサマリーを開いたときに敷く）
+  const m = $("main"); if (m) m.scrollTop = 0; if (v === "cal") scrollToWork(); else if (v === "prs") prsShow(); else if (v === "mod") modDraw(); else skBack($("#review")); // サンキーの名前の札は、見えているときにしか測れない（隠れたまま描いたサマリーを開いたときに敷く）
   if (focus && v === "sum"){ const r = $("#review"); r.tabIndex = -1; r.focus({preventScroll: true}); } }
 document.querySelectorAll("#view button[data-v]").forEach(b => b.onclick = e => { setView(b.dataset.v); if (e.detail) b.blur(); });
 $("#skipcal").onclick = e => { e.preventDefault(); setView("sum", true); };
@@ -87,9 +88,9 @@ function navReplace(){ const h = "#" + navHash(); if (location.hash === h) retur
 // navParse は #… を読む。形の合わないもの・知らない表示は null（URL は誰でも書けるので、決まった値と日付の形だけを受け取る）
 function navParse(h){ let q; try { q = new URLSearchParams(String(h || "").replace(/^#/, "")); } catch(e){ return null; }
   const v = q.get("view"), m = q.get("mode"), d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(q.get("d") || "");
-  if (!["cal", "sum", "prs"].includes(v) || !["week", "month"].includes(m) || !d) return null;
+  if (!["cal", "sum", "prs", "mod"].includes(v) || !["week", "month"].includes(m) || !d) return null;
   const at = new Date(+d[1], +d[2] - 1, +d[3]); if (isNaN(at) || at.getMonth() !== +d[2] - 1) return null;
-  return {view: v === "prs" && !prsOn() ? "cal" : v, mode: m === "month" && META.scope && META.scope.mode === "week" ? "week" : m, at}; }
+  return {view: (v === "prs" && !prsOn()) || (v === "mod" && !modOn()) ? "cal" : v, mode: m === "month" && META.scope && META.scope.mode === "week" ? "week" : m, at}; }
 // navSet は、読んだ表示・期間を st に入れる（行ける範囲の外の期間は、端に寄せる）。描くのは呼ぶ側
 function navSet(o){ st.mode = o.mode;
   if (o.mode === "month") st.month = monthOf(o.at); else st.week = mondayOf(o.at);
@@ -110,7 +111,7 @@ document.addEventListener("keydown", e => {
   if (k === "Escape" && closeHint()) return; // 開いた説明（?）があれば、それだけ閉じる
   const ses = st.sel && DATA.find(x => x.id === st.sel); // セッションの詳細を開いているとき
   // プルリクエストの表には期間がないので、期間を変えるキー（← → T W M）は何もしない（隠れたカレンダーの週を黙って動かさない）
-  const prsV = st.view === "prs" && !st.sel;
+  const prsV = (st.view === "prs" || st.view === "mod") && !st.sel; // モデルの表示も期間によらない（直近 30 日）
   if (prsV && ["ArrowLeft", "ArrowRight", "t", "T", "w", "W", "m", "M"].includes(k)) return;
   if (k === "ArrowLeft" || k === "ArrowRight"){ // 詳細を開いているあいだは前後のセッションへ（週は動かさない。閉じて別の週へ飛ぶと、どこにいるかわからなくなる）
     if (e.target.closest?.(ARROW_OWN)) return;
@@ -125,7 +126,7 @@ document.addEventListener("keydown", e => {
   else if (k === "/"){ e.preventDefault(); $("#q").focus(); }
   else if (k === "Escape" && st.sel) select(null); else if (k === "?") $("#keys").showModal();
   else if (k === "w" || k === "W") setMode("week"); else if (k === "m" || k === "M") setMode("month");
-  else if ((k === "v" || k === "V") && !st.sel) setView(st.view === "cal" ? "sum" : st.view === "sum" && prsOn() ? "prs" : "cal"); // カレンダー → サマリー →（kiroku serve --prs なら）プルリクエスト → カレンダー // 詳細を開いているあいだは、うしろの表示を変えない
+  else if ((k === "v" || k === "V") && !st.sel) setView(VIEW_CYCLE()[(VIEW_CYCLE().indexOf(st.view) + 1) % VIEW_CYCLE().length]); // カレンダー → サマリー →（kiroku serve --prs なら）プルリクエスト →（モデルの一覧があれば）モデル → カレンダー // 詳細を開いているあいだは、うしろの表示を変えない
 });
 // workHours は、表示中の週の作業の時間帯 {first, last}（時。記録がなければ null）。
 // 朝 6 時より前の開始が 2 割に満たなければ、早い時刻の数本に引っぱられないよう、6 時以降でいちばん早い開始時刻から。

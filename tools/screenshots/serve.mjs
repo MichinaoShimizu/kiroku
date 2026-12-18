@@ -234,7 +234,7 @@ try {
     await kctx.close();
   }
 
-  // --prs のとき、V はカレンダー → サマリー → プルリクエスト → カレンダーと回り、? の一覧もそう言う。
+  // --prs のとき、V はカレンダー → サマリー → プルリクエスト → モデル → カレンダーと回り、? の一覧もそう言う。
   // プルリクエストの表では、期間を変えるキー（← → T W M）は何もしない（隠れたカレンダーの週を黙って動かさない）。
   // GitHub には問い合わせない（PATH の gh は、何もせずに失敗する偽物）
   {
@@ -245,9 +245,9 @@ try {
     await pg.waitForSelector(".run[data-sid]", { timeout: 15000 });
     const view = () => pg.evaluate(() => document.body.dataset.view);
     const seq = [await view()];
-    for (let i = 0; i < 3; i++) { await pg.keyboard.press("v"); await pg.waitForTimeout(100); seq.push(await view()); }
-    check("--prs のとき、V はカレンダー → サマリー → プルリクエスト → カレンダーと回る", JSON.stringify(seq) === JSON.stringify(["cal", "sum", "prs", "cal"]), JSON.stringify(seq));
-    check("--prs のとき、? の一覧の V はプルリクエストも言う", /pull requests/.test(await pg.locator("#kview").textContent()));
+    for (let i = 0; i < 4; i++) { await pg.keyboard.press("v"); await pg.waitForTimeout(100); seq.push(await view()); }
+    check("--prs のとき、V はカレンダー → サマリー → プルリクエスト → モデル → カレンダーと回る", JSON.stringify(seq) === JSON.stringify(["cal", "sum", "prs", "mod", "cal"]), JSON.stringify(seq));
+    check("--prs のとき、? の一覧の V はプルリクエストとモデルも言う", /pull requests \/ models/.test(await pg.locator("#kview").textContent()));
     await pg.keyboard.press("v"); await pg.keyboard.press("v"); await pg.waitForTimeout(100);
     const wk = () => pg.evaluate(() => [st.week.getTime(), st.mode, document.querySelector("#rd").textContent]);
     const w0 = await wk();
@@ -294,7 +294,7 @@ try {
       s1.h === `#view=sum&mode=week&d=${s1.d}` && s1.d !== s0.d && s2.v === "sum" && s2.d === s1.d && s3.v === "cal" && s3.d === s1.d, JSON.stringify([s0, s1, s2, s3]));
     await ph.close(); }
   { const pn = await ctx.newPage(); await openWithKey(pn, base); await pn.waitForSelector(".run[data-sid]", { timeout: 15000 });
-    check("--prs がなければ、? の一覧の V はカレンダーとサマリーだけ", (await pn.locator("#kview").textContent()) === "Calendar / summary");
+    check("--prs がなければ、? の一覧の V はカレンダー・サマリー・モデルだけ", (await pn.locator("#kview").textContent()) === "Calendar / summary / models");
     await pn.close(); }
 
   // 「Code changes」で、編集が多くて最初の分だけを返したとき（cut）、その断りはプロンプトごとではなく 1 度だけ
