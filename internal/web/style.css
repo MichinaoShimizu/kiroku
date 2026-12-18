@@ -665,6 +665,7 @@ body:is([data-view="prs"],[data-view="mod"]) .wk .nav,body:is([data-view="prs"],
 .mdtable thead th{font-weight:600;font-size:var(--fs-xs);color:var(--ink-2);background:var(--surface-2);padding:8px 12px;white-space:nowrap}
 .mdtable th[scope="row"]{font-weight:400}.mdtable th[scope="row"] .mono{overflow-wrap:anywhere}
 .mdtable td.mdfit{min-width:170px}.mdtable td.mdlast{min-width:150px}.mdtable .mdnum .mdsub{white-space:normal}
+.mdperf thead th{white-space:normal;vertical-align:bottom}.mdperf th[scope="row"]{min-width:150px}
 .mdn{display:flex;align-items:center;gap:6px;font-weight:600}.mdrk{font-size:var(--fs-xs);font-weight:700;color:var(--on-acc);background:var(--acc);border-radius:6px;padding:0 5px}
 .mdsub{display:block;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-3)}
 .mdnum{font-variant-numeric:tabular-nums;white-space:nowrap}.mdpc{color:var(--acc-ink);font-weight:600}

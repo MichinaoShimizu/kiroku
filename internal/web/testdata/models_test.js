@@ -22,7 +22,7 @@ let META = {prices: {asOf: "2026-12"}, models: {days: 30,
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const tipAttr = (...l) => ` data-tip="${esc(l.flat().filter(Boolean).join("\n"))}"`;
 const usd = v => "$" + v.toFixed(2), commas = n => String(n), cr = v => `${v} credits`, tok = n => String(n), plural = (n, one) => `${n} ${one}s`, LSEP = () => ", ";
-const md = () => "day", say = (s, then) => `<p>${esc(s)}</p>` + (then ? `<p>${esc(then)}</p>` : ""), fx = s => `<code>${esc(s)}</code>`, ico = () => "", store = {get: (k, d) => d};
+const records = (src, what) => src === "Claude Code" && what === "outputs", md = () => "day", say = (s, then) => `<p>${esc(s)}</p>` + (then ? `<p>${esc(then)}</p>` : ""), fx = s => `<code>${esc(s)}</code>`, ico = () => "", store = {get: (k, d) => d};
 //@models.js
 const D = modData();
 assert(D.list.length === 3 && !D.list.some(x => x.m.id === "claude-haiku-4-5" || x.m.id === "bad"), "list: current models and the used ones only, no bad rows: " + D.list.map(x => x.m.id));
@@ -38,6 +38,24 @@ const html = modMap(D) + modTable(D) + modUnpriced(D) + modSay(D);
 assert(!/<img|<b>auto/.test(html), "model IDs from history are escaped");
 assert((html.match(/class="mdrk"/g) || []).length === 2, "top used models are marked in the table");
 assert(/×0\.50/.test(html), "the multiplier is shown");
+// 自分の結果：応答の 80% 以上が 1 つのモデルのセッションだけを数える
+{ const SO = "claude-sonnet-5-5\"><img src=x onerror=alert(1)>", OP = "claude-opus-5-5-20261101", keep = DATA;
+  DATA = [{start: day(-3), source: "Claude Code", models: [[OP, 9], [SO, 1]], cost: 2, nPrompts: 4, corrections: 1, interrupts: 0, outputs: {commits: 1}},
+    {start: day(-2), source: "Claude Code", models: [["claude-opus-5-5", 1]], cost: 4, nPrompts: 2, corrections: 0, interrupts: 1, outputs: {ranCommits: 2, commits: 1}},
+    {start: day(-1), source: "Claude Code", models: [[OP, 3]], cost: 6, nPrompts: 10, corrections: 0, interrupts: 0, outputs: {}, prs: [{n: 1}]},
+    {start: day(-1), models: [[OP, 5], [SO, 5]], cost: 9, nPrompts: 1, outputs: {commits: 9}},
+    {start: day(0), source: "Codex", models: [[SO, 4]], cost: 1, nPrompts: 1, outputs: {}}, {start: day(0), source: "Codex", models: [[SO, 4]], cost: 1, nPrompts: 1, outputs: {commits: 1}}, {start: day(0), source: "Codex", models: [[SO, 4]], cost: 1, nPrompts: 1, outputs: {}},
+    {start: day(0), models: [["<b>auto</b>", 3]], nPrompts: 1, outputs: {}},
+    {start: day(-40), models: [[OP, 3]], cost: 50, nPrompts: 1, outputs: {commits: 5}}];
+  const P = modPerfData(D), a = P.by.get("claude-opus-5-5"), b = P.by.get("claude-sonnet-5-5");
+  assert(a && a.n === 3 && a.on === 3 && a.onCost === 12 && a.commits === 3 && a.done === 3 && a.np === 16 && a.fix === 2, "sessions of one model count, commits take the larger of the two counts: " + JSON.stringify(a));
+  assert(b && b.n === 3 && b.on === 0 && b.commits === 0 && P.mixed === 1, "a 50/50 session is left out as mixed; commits count only where the agent records them; a session with only unpriced models is not mixed: " + P.mixed);
+  assert(modMed([6, 2, 4]) === 4 && modMed([1, 2, 3, 10]) === 2.5 && modMed([]) === null, "median");
+  const h = modPerf(D);
+  assert(/\$4\.00/.test(h) && /100%/.test(h) && /13%/.test(h) && /89%/.test(h), "median cost, share with a commit or PR, corrections, cache reads: " + h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+  assert(/Not recorded/.test(h) && !/<img/.test(h), "a model used only by agents that don't record commits shows Not recorded, not 0%, and IDs are escaped");
+  DATA.splice(4, 2); assert(/too few to compare/.test(modPerf(D)), "a model with fewer than 3 sessions shows no rates");
+  DATA = keep; }
 // 使った記録がないとき：入力 3 : 出力 1 で比べる
 META.models.use = []; const E = modData();
 assert(!E.own && E.used.length === 0 && Math.abs(E.list.find(x => x.m.id === "claude-opus-5-5").eff - 8) < 1e-9, "default mix 3:1");

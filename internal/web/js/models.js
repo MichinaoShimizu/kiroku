@@ -37,7 +37,7 @@ function modData(){
   const rank = new Map(used.map((x, i) => [x.k, i + 1]));
   const list = cat.filter(m => m.current || rank.has(m.id)).map(m => ({m, a: by.get(m.id) || null, rank: rank.get(m.id) || 0, eff: eff(m)}));
   const main = list.find(x => x.rank === 1) || list.find(x => x.m.id === "claude-sonnet-5-5") || list.find(x => x.m.class === 2) || list[0];
-  return {list, used, main, tot, w, own, unpriced, from, to, days};
+  return {list, used, main, tot, w, own, unpriced, from, to, days, keyOf};
 }
 // ラインナップの位置の名前と、向き不向き（位置と特化の種類で決まる一般的な目安。モデルごとの評価ではない）
 const MOD_CLASS = () => ({1: t("Fast"), 2: t("Balanced"), 3: t("High"), 4: t("Flagship")});
@@ -119,6 +119,44 @@ function modTable(D){
   const used = rows.filter(x => x.rank), rest = rows.filter(x => !x.rank);
   return (used.length ? tbl(used) : "") + (rest.length ? (used.length ? `<details class="mdmore"><summary>${ico("caret", "dsc")}${esc(t("Other current models ({n})", {n: rest.length}))}</summary>${tbl(rest)}</details>` : tbl(rest)) : "");
 }
+// 自分の結果：期間中に始まったセッションを、主に使ったモデルに数える。メインの応答（s.models。サブエージェントは別）の 80% 以上が 1 つのモデルのときだけで、混ざったセッションは数えない
+const MOD_SHARE = 0.8, MOD_MIN = 3; // MOD_MIN より少ないセッションの値は出さない（数が少なすぎて比べられない）
+const modMed = xs => { if (!xs.length) return null; const a = xs.slice().sort((x, y) => x - y), h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+function modPerfData(D){
+  const by = new Map(); let mixed = 0;
+  DATA.forEach(s => { if (!(s.start >= D.from && s.start < D.to)) return;
+    let all = 0; const per = new Map();
+    (Array.isArray(s.models) ? s.models : []).forEach(r => { const n = Array.isArray(r) ? modNum(r[1]) : 0, k = Array.isArray(r) ? D.keyOf.get(String(r[0])) : null; all += n; if (k) per.set(k, (per.get(k) || 0) + n); });
+    const top = [...per].sort((a, b) => b[1] - a[1])[0];
+    if (!top) return; // 料金表のモデルの応答がない（Kiro の auto だけなど）
+    if (top[1] < all * MOD_SHARE){ mixed++; return; }
+    const o = s.outputs || {}, c = Math.max(modNum(o.commits), modNum(o.ranCommits)), cost = modNum(s.cost), np = modNum(s.nPrompts);
+    const a = by.get(top[0]) || {n: 0, costs: [], prompts: [], np: 0, fix: 0, on: 0, onCost: 0, commits: 0, done: 0};
+    a.n++; if (cost > 0) a.costs.push(cost); a.prompts.push(np); a.np += np; a.fix += modNum(s.corrections) + modNum(s.interrupts);
+    // コミットと PR は、それを記録するエージェント（Claude Code）のセッションだけで数える（記録しないエージェントを「0」と読ませない）
+    if (records(s.source, "outputs")){ a.on++; a.onCost += cost; a.commits += c; if (c > 0 || modNum(o.prs) > 0 || Array.isArray(s.prs) && s.prs.length) a.done++; }
+    by.set(top[0], a); });
+  return {by, mixed};
+}
+// modPerf は、使ったモデルごとの自分の結果の表。ベンチマークの代わりに、自分の仕事でどうだったか
+function modPerf(D){
+  const xs = D.list.filter(x => x.rank).sort((a, b) => a.rank - b.rank);
+  if (!xs.length) return "";
+  const P = modPerfData(D), dash = `<span class="prnone">—</span>`, norec = `<span class="prnone">${esc(t("Not recorded"))}</span>`;
+  const head = [t("Model"), t("Sessions counted"), t("Median cost per session"), t("Sessions with a commit or PR"), t("Cost per commit"), t("Median prompts per session"), t("Prompts with corrections or interruptions"), t("Cache reads")];
+  const td = (i, h) => `<td class="mdnum" data-l="${esc(head[i])}">${h}</td>`;
+  const row = x => { const a = P.by.get(x.m.id), ok = a && a.n >= MOD_MIN, out = ok && a.on >= MOD_MIN, u = x.a || {};
+    const read = modNum(u.in) + modNum(u.cw) + modNum(u.cw1h) + modNum(u.cr), med = ok ? modMed(a.costs) : null, mp = ok ? modMed(a.prompts) : null;
+    return `<tr class="${x.rank <= MODEL_TOP ? "mdtop" : "mdused"}"><th scope="row"><span class="mdn">${x.rank <= MODEL_TOP ? `<span class="mdrk">#${x.rank}</span>` : ""}<span class="mono">${esc(modName(x.m.id))}</span></span></th>
+      ${td(1, a ? `<b>${esc(commas(a.n))}</b>${ok ? "" : `<span class="mdsub">${esc(t("too few to compare"))}</span>`}` : dash)}
+      ${td(2, med != null ? esc(usd(med)) : dash)}${td(3, out ? `${Math.round(a.done * 100 / a.on)}%` : ok && !a.on ? norec : dash)}
+      ${td(4, out && a.commits > 0 && a.onCost > 0 ? esc(usd(a.onCost / a.commits)) : ok && !a.on ? norec : dash)}${td(5, mp != null ? esc(commas(Math.round(mp))) : dash)}
+      ${td(6, ok && a.np > 0 ? `${Math.round(a.fix * 100 / a.np)}%` : dash)}${td(7, read > 0 ? `${Math.round(modNum(u.cr) * 100 / read)}%` : dash)}</tr>`; };
+  return `<h3>${esc(t("Your results by model (last {n} days)", {n: D.days}))}</h3>
+    <p class="note">${esc(t(P.mixed ? "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included); {m} sessions that mixed models are left out. Models with fewer than {k} sessions show —." : "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included). Models with fewer than {k} sessions show —.", {p: Math.round(MOD_SHARE * 100), m: commas(P.mixed), k: MOD_MIN}))}</p>
+    <div class="mdscroll"><table class="mdtable mdperf"><thead><tr>${head.map(h => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${xs.map(row).join("")}</tbody></table></div>
+    <p class="note">${esc(t("This is not a controlled comparison: you likely give different models different kinds of work, so a cheaper or less corrected model may just have had easier tasks. Commits and pull requests are those the agent ran, counted only in sessions of agents that record them (Claude Code); cache reads are from all responses, not only the sessions counted."))}</p>`;
+}
 // modUnpriced は、料金表にないモデル（Kiro の auto など）の直近の使い方。図と倍率には入れられない
 function modUnpriced(D){
   const xs = D.unpriced.filter(u => modNum(u.responses) || modNum(u.credits)); if (!xs.length) return "";
@@ -147,7 +185,7 @@ function modDraw(){
     ${modSay(D)}${modMap(D)}
     <p class="note mdnote">${esc(t("Lineup position is where the model sits in its provider's lineup, from its family name and price. It is not a benchmark score: kiroku has no benchmark data (it isn't in your history, and kiroku doesn't fetch it). \"Good for\" and \"Less suited to\" are general guidance for that position."))}</p>
     <p class="ifxs">${fx(t("per 1M = Σ (share of your tokens × the model's price for that kind of token)"), "", mix)}${fx(t("vs main = the model's price per 1M ÷ your main model's"))}</p>
-    ${modTable(D)}${modUnpriced(D)}
+    ${modTable(D)}${modPerf(D)}${modUnpriced(D)}
     <p class="note">${esc(t("Prices are standard API rates from kiroku's price table (as of {d}); service tiers, long-context rates and subscriptions are not applied. Current models are the newest version of each family; older ones are shown only if you used them. Kiro credits are shown as recorded and are not converted. Context windows are known only for Claude models.", {d: (META.prices && META.prices.asOf) || "—"}))}</p></div>`;
 }
 // modSync は render が呼ぶ：表示の切り替えに「モデル」を出すかどうかと、開いていれば描き直し

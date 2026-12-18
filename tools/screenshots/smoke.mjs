@@ -253,8 +253,9 @@ async function run(env) {
     check("サマリーでは、色分けと稼働時間の行（カレンダーの凡例）を出さない", await p.locator("#legend").isHidden() && await p.locator("#fnote").isHidden());
     await p.keyboard.press("v"); await p.waitForFunction(() => document.body.dataset.view === "mod"); await frames();
     check("V でサマリーからモデルへ。期間の行・カレンダー・サマリーは隠れる", await p.locator("#modv").isVisible() && await p.locator("#tl").isHidden() && await p.locator("#review").isHidden() && await p.locator("#prev").isHidden());
-    check("モデル：図と表があり、直近によく使ったモデルに順位の印が付く（図と表で同じ数、3 つまで）", await p.evaluate(() => { const V = document.querySelector("#modv"), d = V.querySelectorAll(".mdd.top").length, r = V.querySelectorAll(".mdtable .mdrk").length;
-      return !!V.querySelector(".mdmap svg") && !!V.querySelector(".mdtable tbody tr") && d > 0 && d === r && r <= 3; }));
+    check("モデル：図と表があり、直近によく使ったモデルに順位の印が付く（図と表で同じ数、3 つまで）", await p.evaluate(() => { const V = document.querySelector("#modv"), d = V.querySelectorAll(".mdd.top").length, r = V.querySelectorAll(".mdtable:not(.mdperf) .mdrk").length, q = V.querySelectorAll(".mdperf .mdrk").length;
+      return !!V.querySelector(".mdmap svg") && !!V.querySelector(".mdtable tbody tr") && d > 0 && d === r && r <= 3 && q === r; }));
+    check("モデル：自分の結果の表に、使ったモデルの行がある", await p.evaluate(() => document.querySelectorAll("#modv .mdperf tbody tr").length > 0));
     check("モデル：ページが横にはみ出さない（表は枠の中で横に動く）", await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await p.keyboard.press("v"); await p.waitForFunction(() => document.body.dataset.view === "cal"); await frames();
     check("V でカレンダーに戻る", await p.locator("#tl").isVisible());
