@@ -4,7 +4,7 @@
 # - lean-toolchain の版と、PATH の Lean の版が同じか（CI は elan を使わず、決まった版を落として確かめて使う）
 # - 証明を抜かしていないか（sorry・admit、新しい公理、コンパイラを信じる native_decide を使っていない）
 # - lake build --wfail で、証明が通り、警告もないか
-# - モデルの答え（lake exe vectors）が testdata/proofs/compareversions.json と同じか（Go のテストはこのファイルと比べる）
+# - モデルの答え（lake exe vectors <名前>）が testdata/proofs/ の JSON と同じか（Go のテストはこれらと比べる）
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/proofs"
@@ -25,11 +25,15 @@ lake build --wfail
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-lake exe vectors >"$tmp"
-if ! cmp -s "$tmp" "$root/testdata/proofs/compareversions.json"; then
-  echo "testdata/proofs/compareversions.json is not what the model gives: run" >&2
-  echo "  cd proofs && lake exe vectors > ../testdata/proofs/compareversions.json" >&2
-  diff "$root/testdata/proofs/compareversions.json" "$tmp" | head -n 20 >&2
-  exit 1
-fi
-echo "ok: proofs build and testdata/proofs/compareversions.json matches the model"
+for v in versions:compareversions replies:replies segments:segments; do
+  name=${v%%:*}
+  file=$root/testdata/proofs/${v#*:}.json
+  lake exe vectors "$name" >"$tmp"
+  if ! cmp -s "$tmp" "$file"; then
+    echo "testdata/proofs/${v#*:}.json is not what the model gives: run" >&2
+    echo "  cd proofs && lake exe vectors $name > ../testdata/proofs/${v#*:}.json" >&2
+    diff "$file" "$tmp" | head -n 20 >&2
+    exit 1
+  fi
+done
+echo "ok: proofs build and testdata/proofs/ matches the models"

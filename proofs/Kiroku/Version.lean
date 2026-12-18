@@ -5,7 +5,8 @@ A model of kiroku's `compareVersions`, and proofs that it orders every pair of s
 consistently: it is a total preorder on byte strings, and a total order on what it reads from them.
 
 The model works on bytes, as Go's strings do, so it covers any input, not only valid tags.
-`Vectors.lean` runs this model on chosen inputs and writes `testdata/proofs/compareversions.json`,
+`Vectors.lean` runs this model on chosen inputs and writes `testdata/proofs/compareversions.json`
+(`lake exe vectors versions`),
 which `TestCompareVersionsMatchesModel` compares with the Go code: if the Go code changes, that test
 fails until this model (and its proofs) are updated to match.
 
