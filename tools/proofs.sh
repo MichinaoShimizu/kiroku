@@ -25,7 +25,7 @@ lake build --wfail
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-for v in versions:compareversions replies:replies segments:segments; do
+for v in versions:compareversions replies:replies segments:segments prompttimes:prompttimes; do
   name=${v%%:*}
   file=$root/testdata/proofs/${v#*:}.json
   lake exe vectors "$name" >"$tmp"

@@ -1,6 +1,7 @@
 import Kiroku.Version
 import Kiroku.Replies
 import Kiroku.Segments
+import Kiroku.PromptTimes
 
 /-!
 Writes the test data the Go tests compare the code with: what each model answers on chosen inputs.
@@ -9,6 +10,7 @@ Writes the test data the Go tests compare the code with: what each model answers
     lake exe vectors versions > ../testdata/proofs/compareversions.json  # TestCompareVersionsMatchesModel
     lake exe vectors replies > ../testdata/proofs/replies.json           # TestWithRepliesMatchesModel
     lake exe vectors segments > ../testdata/proofs/segments.json         # TestSegmentsMatchesModel
+    lake exe vectors prompttimes > ../testdata/proofs/prompttimes.json   # TestPromptTimesMatchesModel
 
 The inputs are fixed (a fixed pseudo-random sequence), so the files only change when a model does.
 -/
@@ -129,6 +131,37 @@ where
 
 end SegmentVectors
 
+/-! ## promptTimes -/
+
+namespace PromptTimeVectors
+open Kiroku.PromptTimes
+
+/-- A prompt's time: missing (`nil`), 0 (which Go also skips), or 1 to 9. -/
+def promptTime (k : Nat) : Option Int :=
+  if k = 0 then none else some (Int.ofNat (k - 1))
+
+/-- `count` cases with `min` to `min + spread - 1` prompts and active times (1 to 10). The larger cases
+make the stack in `promptTimes` grow and shrink many times. -/
+def cases (count min spread seed : Nat) : List String :=
+  (go count seed).1
+where
+  go : Nat → Nat → List String × Nat
+    | 0, s => ([], s)
+    | c + 1, s =>
+      let (sizes, s1) := draws s 2 spread
+      let (pk, s2) := draws s1 (min + sizes.getD 0 0) 11
+      let (ak, s3) := draws s2 (min + sizes.getD 1 0) 10
+      let ps := pk.map promptTime
+      let agent := ak.map fun a => Int.ofNat (a + 1)
+      let want := promptTimes ps agent
+      let row := "{\"prompts\":" ++ jsonList (ps.map fun p => match p with | some t => jsonInt t | none => "null") ++
+        ",\"agent\":" ++ jsonList (agent.map jsonInt) ++
+        ",\"want\":" ++ jsonList (want.map fun w => jsonList [jsonInt w.1, jsonInt w.2]) ++ "}"
+      let (rest, s4) := go c s3
+      (row :: rest, s4)
+
+end PromptTimeVectors
+
 def emit (rows : List String) : IO Unit :=
   IO.println ("[\n" ++ ",\n".intercalate rows ++ "\n]")
 
@@ -137,4 +170,5 @@ def main (args : List String) : IO UInt32 := do
   | ["versions"] => emit VersionVectors.rows; return 0
   | ["replies"] => emit (ReplyVectors.cases 2000 0 7 2026 ++ ReplyVectors.cases 300 13 28 1999); return 0
   | ["segments"] => emit (SegmentVectors.cases 300); return 0
-  | _ => IO.eprintln "usage: lake exe vectors versions|replies|segments"; return 2
+  | ["prompttimes"] => emit (PromptTimeVectors.cases 2000 0 9 77 ++ PromptTimeVectors.cases 300 13 28 4242); return 0
+  | _ => IO.eprintln "usage: lake exe vectors versions|replies|segments|prompttimes"; return 2

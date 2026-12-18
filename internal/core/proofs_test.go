@@ -209,3 +209,95 @@ func FuzzSegments(f *testing.F) {
 		}
 	})
 }
+
+// promptTimes が、依頼ごとに「次の、より遅い依頼の前に AI が最後に動いた時刻」までを Work、そこから次の依頼までを Wait に
+// するか（proofs/Kiroku/PromptTimes.lean）。AI が動いた時刻は、AgentTimes とサブエージェントの終わり（End）に分けて入れる。
+// End がないものと 0 のものは数えない。
+func TestPromptTimesMatchesModel(t *testing.T) {
+	var cases []struct {
+		Prompts []*float64
+		Agent   []float64
+		Want    [][2]float64
+	}
+	readVectors(t, "prompttimes.json", &cases)
+	if len(cases) < 1000 {
+		t.Fatalf("only %d cases in testdata/proofs/prompttimes.json", len(cases))
+	}
+	zero := 0.0
+	for _, c := range cases {
+		s := NewBuilder("test", "id")
+		for _, p := range c.Prompts {
+			s.Prompts = append(s.Prompts, Prompt{T: p, Text: "prompt"})
+		}
+		s.Subagents = append(s.Subagents, Subagent{}, Subagent{End: &zero})
+		for k, a := range c.Agent {
+			if k%2 == 0 {
+				s.AgentTimes = append(s.AgentTimes, a)
+			} else {
+				s.Subagents = append(s.Subagents, Subagent{End: &a})
+			}
+		}
+		out := s.promptTimes(s.Prompts)
+		got := make([][2]float64, len(out))
+		for i, p := range out {
+			got[i] = [2]float64{p.Work, p.Wait}
+		}
+		if !reflect.DeepEqual(got, c.Want) {
+			t.Errorf("prompts %s, agent %v: got %v, the model says %v", times(c.Prompts), c.Agent, got, c.Want)
+		}
+	}
+}
+
+// Lean で証明した promptTimes の性質を、任意の時刻（小数も）で確かめる。答えは、後ろを 1 つずつ見て次の遅い依頼を探し、
+// その前の AI の時刻のいちばん遅いものを探す、まっすぐな書き方と同じになる。
+func FuzzPromptTimes(f *testing.F) {
+	f.Add([]byte{3, 2, 7, 0x80, 3, 3, 5, 2}, uint8(4))
+	f.Fuzz(func(t *testing.T, data []byte, split uint8) {
+		if len(data) > 64 {
+			data = data[:64]
+		}
+		n := min(int(split), len(data))
+		at := func(b byte) float64 { return float64(b&0x7f) / 2 }
+		s := NewBuilder("test", "id")
+		for _, b := range data[:n] {
+			var p *float64
+			if b&0x80 == 0 {
+				v := at(b)
+				p = &v
+			}
+			s.Prompts = append(s.Prompts, Prompt{T: p})
+		}
+		for _, b := range data[n:] {
+			s.AgentTimes = append(s.AgentTimes, at(b)+0.25)
+		}
+		out := s.promptTimes(s.Prompts)
+		for i, p := range s.Prompts {
+			var work, wait float64
+			if p.T != nil && *p.T != 0 {
+				next, hasNext := 0.0, false
+				for _, q := range s.Prompts[i+1:] {
+					if q.T != nil && *q.T != 0 && *q.T > *p.T {
+						next, hasNext = *q.T, true
+						break
+					}
+				}
+				last, found := 0.0, false
+				for _, a := range s.AgentTimes {
+					if a > *p.T && (!hasNext || a < next) && (!found || a > last) {
+						last, found = a, true
+					}
+				}
+				if found {
+					work = Round(last-*p.T, 0)
+					if hasNext {
+						wait = Round(next-last, 0)
+					}
+				}
+			}
+			if out[i].Work != work || out[i].Wait != wait {
+				t.Fatalf("prompts %s, agent %v: prompt %d has work %v wait %v, want %v %v",
+					times(promptTimes(s.Prompts)), s.AgentTimes, i, out[i].Work, out[i].Wait, work, wait)
+			}
+		}
+	})
+}
