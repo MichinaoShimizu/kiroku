@@ -1,6 +1,6 @@
 #!/bin/sh
 # CI（.github/workflows/ci.yml）と同じチェックを手元でまとめて回す。PR を出す前に使う。
-#   sh tools/check.sh          # gofmt・go vet・staticcheck・govulncheck・go test・changes/ の断片・verify-release.sh と ci-guards のテスト・go build・shellcheck
+#   sh tools/check.sh          # gofmt・go vet・staticcheck・govulncheck・go test・changes/ の断片・verify-release.sh と ci-guards のテスト・go build・Lean の証明・shellcheck
 #   sh tools/check.sh --e2e    # それに加えて、画面の e2e（smoke.mjs・xss.mjs・serve.mjs。Node と Playwright が必要）
 # staticcheck と govulncheck の版は ci.yml から読む（版を上げるときは ci.yml だけを書き換える）。
 # 途中で失敗しても最後まで回し、失敗したものを最後に並べて 1 で終わる。
@@ -104,6 +104,15 @@ ci_guards_test() {
   return 1
 }
 
+# proofs/ の Lean の証明（CI の proofs.yml と同じ）。Lean が入っていなければ飛ばす（CI は proofs/ を変えた PR で動かす）
+proofs() {
+  if ! command -v lake >/dev/null 2>&1; then
+    echo "Lean is not installed: skipped (CI runs it when proofs/ or testdata/proofs/ change)"
+    return 0
+  fi
+  sh tools/proofs.sh
+}
+
 build() {
   out=$(mktemp -d) || return 1
   go build -o "$out/kiroku" .
@@ -164,6 +173,7 @@ step changelog changelog
 step verify-release verify_release_test
 step ci-guards ci_guards_test
 step build build
+step proofs proofs
 step seclint go run ./tools/seclint
 step shellcheck shellcheck_scripts
 if [ -n "$e2e" ]; then

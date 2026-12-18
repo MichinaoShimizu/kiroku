@@ -16,3 +16,5 @@ tools/screenshots/node_modules
 __pycache__/
 # npx skills add が書く。スキルの写しは CLAUDE.md の手順で更新し、これは使わない
 skills-lock.json
+# lake build の出力
+/proofs/.lake/
