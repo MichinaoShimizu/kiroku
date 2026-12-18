@@ -957,3 +957,28 @@ func TestSessionMarkdown(t *testing.T) {
 		t.Errorf("sessionMarkdown が違う:\n%s", out)
 	}
 }
+
+// モデルの表示（js/models.js）：同じ料金表のキーの行を足し、よく使った順に並べ、自分の配分での料金と主なモデルとの倍率を出す。
+// 履歴から来たモデル ID は esc を通す。
+func TestModelsView(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node がないので省略")
+	}
+	src, err := jsFiles.ReadFile("js/models.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := os.ReadFile(filepath.Join("testdata", "models_test.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := i18nStub + strings.Replace(string(cases), "//@models.js", string(src), 1)
+	f := filepath.Join(t.TempDir(), "models.js")
+	if err := os.WriteFile(f, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, f).CombinedOutput(); err != nil || len(out) > 0 {
+		t.Errorf("モデルの表示が違う:\n%s", out)
+	}
+}
