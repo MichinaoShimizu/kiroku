@@ -1,0 +1,41 @@
+name: Proofs
+
+# proofs/ の Lean の証明（compareVersions が順序であること）を確かめ、モデルの答えが testdata/proofs/ と同じかを見る。
+# Go の compareVersions がモデルとずれたら、CI の go test（TestCompareVersionsMatchesModel）が落ちるので、
+# ここは証明かテストのデータを変えたときだけ動かす（Lean は 600 MB ほどある）。
+# Lean は elan を使わず、lean-toolchain と同じ版を releases.lean-lang.org から落とし、ここに書いた SHA-256 と比べてから使う。
+# 版を上げるときは、lean-toolchain・LEAN_VERSION・LEAN_SHA256 をそろえて変える（docs/development.md）。
+on:
+  push:
+    branches: [main]
+    paths: ["proofs/**", "testdata/proofs/**", "tools/proofs.sh", ".github/workflows/proofs.yml"]
+  pull_request:
+    paths: ["proofs/**", "testdata/proofs/**", "tools/proofs.sh", ".github/workflows/proofs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      LEAN_VERSION: "4.37.1"
+      LEAN_SHA256: dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # トークンを .git に残さない（後のステップから読めないように）
+      - name: Install Lean
+        run: |
+          f="$RUNNER_TEMP/lean.tar.zst"
+          curl -sSfL --proto '=https' --tlsv1.2 -o "$f" \
+            "https://releases.lean-lang.org/lean4/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.tar.zst"
+          echo "${LEAN_SHA256}  $f" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$f" -C "$RUNNER_TEMP/lean"
+          rm "$f"
+          echo "$RUNNER_TEMP/lean/lean-${LEAN_VERSION}-linux/bin" >> "$GITHUB_PATH"
+      - run: sh tools/proofs.sh
