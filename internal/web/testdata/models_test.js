@@ -52,9 +52,20 @@ assert(/×0\.50/.test(html), "the multiplier is shown");
   assert(b && b.n === 3 && b.on === 0 && b.commits === 0 && P.mixed === 1, "a 50/50 session is left out as mixed; commits count only where the agent records them; a session with only unpriced models is not mixed: " + P.mixed);
   assert(modMed([6, 2, 4]) === 4 && modMed([1, 2, 3, 10]) === 2.5 && modMed([]) === null, "median");
   const h = modPerf(D);
-  assert(/\$4\.00/.test(h) && /100%/.test(h) && /13%/.test(h) && /89%/.test(h), "median cost, share with a commit or PR, corrections, cache reads: " + h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+  assert(/\$4\.00/.test(h) && /100%/.test(h) && /13%/.test(h) && /your main model/.test(h), "cost per commit, share with a commit or PR, corrections: " + h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+  assert(!/lowest cost per commit|Per commit,/.test(h), "no comparison line when only one model has commits recorded");
   assert(/Not recorded/.test(h) && !/<img/.test(h), "a model used only by agents that don't record commits shows Not recorded, not 0%, and IDs are escaped");
-  DATA.splice(4, 2); assert(/too few to compare/.test(modPerf(D)), "a model with fewer than 3 sessions shows no rates");
+  // 記録するエージェントで、安いモデル：読み取りの文に出る（sonnet はコミット 1 件に $3、opus は $4 で ×0.75）
+  DATA.slice(4, 7).forEach(x => x.source = "Claude Code");
+  { const g = modPerf(D).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert(/Per commit, sonnet-5-5 cost ×0\.75 of opus-5-5 \(\$3\.00 vs \$4\.00\)/.test(g) && /×0\.75 of your main model/.test(g), "the headline compares the cheapest other model per commit with the main one: " + g); }
+  DATA.slice(4, 7).forEach(x => x.cost = 2);
+  assert(/opus-5-5, your main model, has the lowest cost per commit \(\$4\.00\)/.test(modPerf(D)), "when the main model is cheapest per commit, the line says so");
+  // クレジットだけのモデル：費用の代わりに理由を出す
+  DATA.slice(4, 7).forEach(x => { x.cost = 0; x.credits = 2; });
+  assert(/Credits only, no estimated cost/.test(modPerf(D)), "a model with credits only says why its cost is missing");
+  DATA.splice(4, 2); { const g = modPerf(D);
+    assert(/Fewer than 3 sessions, so not compared: sonnet-5-5/.test(g) && (g.match(/<tr class/g) || []).length === 1, "a model with fewer than 3 sessions is listed under the table, not as a row"); }
   DATA = keep; }
 // 使った記録がないとき：入力 3 : 出力 1 で比べる
 META.models.use = []; const E = modData();

@@ -1232,13 +1232,15 @@ const JA_TEXT = {
   "Median cost per session": "セッションあたりの費用（中央値）",
   "Sessions with a commit or PR": "コミットか PR のあったセッション",
   "Cost per commit": "コミットあたりの費用",
-  "Median prompts per session": "セッションあたりのプロンプト（中央値）",
-  "Cache reads": "キャッシュ読み込み",
-  "too few to compare": "少なくて比べられない",
-  "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included). Models with fewer than {k} sessions show —.": "応答の {p}% 以上を 1 つのモデルが書いたセッションを、そのモデルに数えます（サブエージェントは含めません）。{k} セッションに満たないモデルは「—」です。",
+  "{x} of your main model": "主なモデルの {x}",
+  "Credits only, no estimated cost": "クレジットだけで、推定費用なし",
+  "Fewer than {k} sessions, so not compared: {list}": "{k} セッションに満たないので比べていないモデル：{list}",
+  "{m}, your main model, has the lowest cost per commit ({c}) of the models with enough sessions": "セッションの足りるモデルの中では、主なモデルの {m} がコミットあたりの費用がいちばん低いです（{c}）",
+  "Per commit, {m} cost {x} of {main} ({c} vs {cm}). Sessions with a commit or PR: {p}% vs {pm}%; prompts with corrections or interruptions: {f}% vs {fm}%": "コミットあたりの費用は、{m} が {main} の {x} でした（{c} と {cm}）。コミットか PR のあったセッションは {p}% と {pm}%、言い直しや中断のあったプロンプトは {f}% と {fm}% です",
+  "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included); {m} sessions that mixed models are left out.": "応答の {p}% 以上を 1 つのモデルが書いたセッションを、そのモデルに数えます（サブエージェントは含めません）。モデルが混ざった {m} セッションは数えていません。",
+  "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included).": "応答の {p}% 以上を 1 つのモデルが書いたセッションを、そのモデルに数えます（サブエージェントは含めません）。",
+  "This is not a controlled comparison: you likely give different models different kinds of work, so a cheaper or less corrected model may just have had easier tasks. Commits and pull requests are those the agent ran, counted only in sessions of agents that record them (Claude Code).": "条件をそろえた比較ではありません。モデルごとに任せる仕事の種類が違うことが多いので、費用や言い直しの少ないモデルは、易しい仕事が多かっただけかもしれません。コミットと PR はエージェントが実行したもので、それを記録するエージェント（Claude Code）のセッションだけで数えています。",
   "Your results by model (last {n} days)": "モデルごとの自分の結果（直近 {n} 日）",
-  "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included); {m} sessions that mixed models are left out. Models with fewer than {k} sessions show —.": "応答の {p}% 以上を 1 つのモデルが書いたセッションを、そのモデルに数えます（サブエージェントは含めません）。モデルが混ざった {m} セッションは数えていません。{k} セッションに満たないモデルは「—」です。",
-  "This is not a controlled comparison: you likely give different models different kinds of work, so a cheaper or less corrected model may just have had easier tasks. Commits and pull requests are those the agent ran, counted only in sessions of agents that record them (Claude Code); cache reads are from all responses, not only the sessions counted.": "条件をそろえた比較ではありません。モデルごとに任せる仕事の種類が違うことが多いので、費用や言い直しの少ないモデルは、易しい仕事が多かっただけかもしれません。コミットと PR はエージェントが実行したもので、それを記録するエージェント（Claude Code）のセッションだけで数えています。キャッシュ読み込みは、数えたセッションだけでなく、すべての応答から出しています。"
 };
 // t は英語の文 s を今の言語にする。{name} は vars の値で埋める（日本語では語順が変わるので、文ごと鍵にする）
 function t(s, vars){

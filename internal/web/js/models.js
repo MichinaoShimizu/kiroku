@@ -130,32 +130,48 @@ function modPerfData(D){
     const top = [...per].sort((a, b) => b[1] - a[1])[0];
     if (!top) return; // 料金表のモデルの応答がない（Kiro の auto だけなど）
     if (top[1] < all * MOD_SHARE){ mixed++; return; }
-    const o = s.outputs || {}, c = Math.max(modNum(o.commits), modNum(o.ranCommits)), cost = modNum(s.cost), np = modNum(s.nPrompts);
-    const a = by.get(top[0]) || {n: 0, costs: [], prompts: [], np: 0, fix: 0, on: 0, onCost: 0, commits: 0, done: 0};
-    a.n++; if (cost > 0) a.costs.push(cost); a.prompts.push(np); a.np += np; a.fix += modNum(s.corrections) + modNum(s.interrupts);
+    const o = s.outputs || {}, c = Math.max(modNum(o.commits), modNum(o.ranCommits)), cost = modNum(s.cost);
+    const a = by.get(top[0]) || {n: 0, costs: [], credits: 0, np: 0, fix: 0, on: 0, onCost: 0, commits: 0, done: 0};
+    a.n++; if (cost > 0) a.costs.push(cost); a.credits += modNum(s.credits); a.np += modNum(s.nPrompts); a.fix += modNum(s.corrections) + modNum(s.interrupts);
     // コミットと PR は、それを記録するエージェント（Claude Code）のセッションだけで数える（記録しないエージェントを「0」と読ませない）
     if (records(s.source, "outputs")){ a.on++; a.onCost += cost; a.commits += c; if (c > 0 || modNum(o.prs) > 0 || Array.isArray(s.prs) && s.prs.length) a.done++; }
     by.set(top[0], a); });
+  // 比べられる値：MOD_MIN 以上のセッションがあるときだけ。コミットの値は、記録するエージェントのセッションが MOD_MIN 以上あるときだけ
+  by.forEach(a => { const ok = a.n >= MOD_MIN, out = ok && a.on >= MOD_MIN;
+    Object.assign(a, {ok, out, cpc: out && a.commits > 0 && a.onCost > 0 ? a.onCost / a.commits : null, doneP: out ? Math.round(a.done * 100 / a.on) : null,
+      fixP: ok && a.np > 0 ? Math.round(a.fix * 100 / a.np) : null, med: ok ? modMed(a.costs) : null}); });
   return {by, mixed};
 }
-// modPerf は、使ったモデルごとの自分の結果の表。ベンチマークの代わりに、自分の仕事でどうだったか
+// modPerfSay は、結果の表の読み取り（1 文）：主なモデルと、コミットあたりの費用がいちばん低いほかのモデルを比べる。どちらかの値がなければ出さない
+function modPerfSay(D, P, rows){
+  const m = P.by.get(D.main.m.id); if (!m || m.cpc == null) return "";
+  const xs = rows.map(x => [x, P.by.get(x.m.id)]).filter(([x, a]) => x.m.id !== D.main.m.id && a.cpc != null).sort((p, q) => p[1].cpc - q[1].cpc);
+  if (!xs.length) return "";
+  const [x, a] = xs[0], main = modName(D.main.m.id);
+  if (a.cpc >= m.cpc) return say(t("{m}, your main model, has the lowest cost per commit ({c}) of the models with enough sessions", {m: main, c: usd(m.cpc)}));
+  return say(t("Per commit, {m} cost {x} of {main} ({c} vs {cm}). Sessions with a commit or PR: {p}% vs {pm}%; prompts with corrections or interruptions: {f}% vs {fm}%", {m: modName(x.m.id), x: modX(a.cpc / m.cpc), main, c: usd(a.cpc), cm: usd(m.cpc), p: a.doneP, pm: m.doneP, f: a.fixP ?? "—", fm: m.fixP ?? "—"}));
+}
+// modPerf は、使ったモデルごとの自分の結果の表。ベンチマークの代わりに、自分の仕事でどうだったか。比べられるだけのセッションがあるモデルだけを行にする
 function modPerf(D){
   const xs = D.list.filter(x => x.rank).sort((a, b) => a.rank - b.rank);
   if (!xs.length) return "";
   const P = modPerfData(D), dash = `<span class="prnone">—</span>`, norec = `<span class="prnone">${esc(t("Not recorded"))}</span>`;
-  const head = [t("Model"), t("Sessions counted"), t("Median cost per session"), t("Sessions with a commit or PR"), t("Cost per commit"), t("Median prompts per session"), t("Prompts with corrections or interruptions"), t("Cache reads")];
+  const rows = xs.filter(x => { const a = P.by.get(x.m.id); return a && a.ok; }), few = xs.filter(x => !rows.includes(x));
+  const ref = (P.by.get(D.main.m.id) || {}).cpc;
+  const head = [t("Model"), t("Cost per commit"), t("Sessions with a commit or PR"), t("Prompts with corrections or interruptions"), t("Median cost per session"), t("Sessions counted")];
   const td = (i, h) => `<td class="mdnum" data-l="${esc(head[i])}">${h}</td>`;
-  const row = x => { const a = P.by.get(x.m.id), ok = a && a.n >= MOD_MIN, out = ok && a.on >= MOD_MIN, u = x.a || {};
-    const read = modNum(u.in) + modNum(u.cw) + modNum(u.cw1h) + modNum(u.cr), med = ok ? modMed(a.costs) : null, mp = ok ? modMed(a.prompts) : null;
+  const row = x => { const a = P.by.get(x.m.id), isMain = x.m.id === D.main.m.id;
+    const vs = a.cpc != null && ref ? `<span class="mdsub">${esc(isMain ? t("your main model") : t("{x} of your main model", {x: modX(a.cpc / ref)}))}</span>` : "";
     return `<tr class="${x.rank <= MODEL_TOP ? "mdtop" : "mdused"}"><th scope="row"><span class="mdn">${x.rank <= MODEL_TOP ? `<span class="mdrk">#${x.rank}</span>` : ""}<span class="mono">${esc(modName(x.m.id))}</span></span></th>
-      ${td(1, a ? `<b>${esc(commas(a.n))}</b>${ok ? "" : `<span class="mdsub">${esc(t("too few to compare"))}</span>`}` : dash)}
-      ${td(2, med != null ? esc(usd(med)) : dash)}${td(3, out ? `${Math.round(a.done * 100 / a.on)}%` : ok && !a.on ? norec : dash)}
-      ${td(4, out && a.commits > 0 && a.onCost > 0 ? esc(usd(a.onCost / a.commits)) : ok && !a.on ? norec : dash)}${td(5, mp != null ? esc(commas(Math.round(mp))) : dash)}
-      ${td(6, ok && a.np > 0 ? `${Math.round(a.fix * 100 / a.np)}%` : dash)}${td(7, read > 0 ? `${Math.round(modNum(u.cr) * 100 / read)}%` : dash)}</tr>`; };
+      ${td(1, a.cpc != null ? `<b>${esc(usd(a.cpc))}</b>${vs}` : a.on ? dash : norec)}${td(2, a.doneP != null ? `${a.doneP}%` : a.on ? dash : norec)}
+      ${td(3, a.fixP != null ? `${a.fixP}%` : dash)}${td(4, a.med != null ? esc(usd(a.med)) : a.credits > 0 ? `<span class="prnone">${esc(t("Credits only, no estimated cost"))}</span>` : dash)}
+      ${td(5, esc(commas(a.n)))}</tr>`; };
+  const fewH = few.length ? `<p class="note">${esc(t("Fewer than {k} sessions, so not compared: {list}", {k: MOD_MIN, list: few.map(x => modName(x.m.id)).join(LSEP())}))}</p>` : "";
   return `<h3>${esc(t("Your results by model (last {n} days)", {n: D.days}))}</h3>
-    <p class="note">${esc(t(P.mixed ? "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included); {m} sessions that mixed models are left out. Models with fewer than {k} sessions show —." : "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included). Models with fewer than {k} sessions show —.", {p: Math.round(MOD_SHARE * 100), m: commas(P.mixed), k: MOD_MIN}))}</p>
-    <div class="mdscroll"><table class="mdtable mdperf"><thead><tr>${head.map(h => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${xs.map(row).join("")}</tbody></table></div>
-    <p class="note">${esc(t("This is not a controlled comparison: you likely give different models different kinds of work, so a cheaper or less corrected model may just have had easier tasks. Commits and pull requests are those the agent ran, counted only in sessions of agents that record them (Claude Code); cache reads are from all responses, not only the sessions counted."))}</p>`;
+    ${modPerfSay(D, P, rows)}
+    <p class="note">${esc(t(P.mixed ? "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included); {m} sessions that mixed models are left out." : "A session counts for a model when that model wrote at least {p}% of its responses (subagents not included).", {p: Math.round(MOD_SHARE * 100), m: commas(P.mixed)}))}</p>
+    ${rows.length ? `<div class="mdscroll"><table class="mdtable mdperf"><thead><tr>${head.map(h => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(row).join("")}</tbody></table></div>` : ""}${fewH}
+    <p class="note">${esc(t("This is not a controlled comparison: you likely give different models different kinds of work, so a cheaper or less corrected model may just have had easier tasks. Commits and pull requests are those the agent ran, counted only in sessions of agents that record them (Claude Code)."))}</p>`;
 }
 // modUnpriced は、料金表にないモデル（Kiro の auto など）の直近の使い方。図と倍率には入れられない
 function modUnpriced(D){
