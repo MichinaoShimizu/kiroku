@@ -1,0 +1,9 @@
+name = "kiroku-proofs"
+defaultTargets = ["Kiroku", "vectors"]
+
+[[lean_lib]]
+name = "Kiroku"
+
+[[lean_exe]]
+name = "vectors"
+root = "Vectors"

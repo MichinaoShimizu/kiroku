@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,61 @@ func TestCompareVersions(t *testing.T) {
 			t.Errorf("compareVersions(%s, %s) = %d, want %d", c.a, c.b, got, c.want)
 		}
 	}
+}
+
+// compareVersions が、Lean で順序であることを証明したモデル（proofs/Kiroku/Version.lean）と同じ答えを返すか。
+// testdata/proofs/compareversions.json はモデルが書いたもの（proofs/Vectors.lean）。ここが落ちたら、Go に合わせてモデルと証明を直し、書き出し直す。
+func TestCompareVersionsMatchesModel(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "proofs", "compareversions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		A, B string
+		Want int
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) < 1000 {
+		t.Fatalf("only %d cases in testdata/proofs/compareversions.json", len(cases))
+	}
+	for _, c := range cases {
+		a, errA := hex.DecodeString(c.A)
+		b, errB := hex.DecodeString(c.B)
+		if errA != nil || errB != nil {
+			t.Fatalf("bad case %+v", c)
+		}
+		if got := compareVersions(string(a), string(b)); got != c.Want {
+			t.Errorf("compareVersions(%q, %q) = %d, the model says %d", a, b, got, c.Want)
+		}
+	}
+}
+
+// Lean で証明した性質（入れ替えると逆の答え、同じものは同じ、推移的）を、任意の入力で確かめる。
+// 証明はモデルについてのものなので、Go がモデルとずれたときにここでも気づけるように。
+func FuzzCompareVersions(f *testing.F) {
+	for _, s := range [][3]string{
+		{"v1.2.3", "v1.2.3-rc.1", "v1.10.0"}, {"v01.2.3", "1.2.3", "v1.2"}, {"v1.2.3-rc.10", "v1.2.3-rc.2", "v1.2.3"},
+		{"", "v", "v18446744073709551616x.0.0"}, {"v1.2.3-\xff", "v1.2.3-a", "v1.x.3"},
+	} {
+		f.Add(s[0], s[1], s[2])
+	}
+	f.Fuzz(func(t *testing.T, a, b, c string) {
+		ab, ba := compareVersions(a, b), compareVersions(b, a)
+		if ab != -ba || ab < -1 || ab > 1 {
+			t.Fatalf("compareVersions(%q, %q) = %d but compareVersions(%q, %q) = %d", a, b, ab, b, a, ba)
+		}
+		if got := compareVersions(a, a); got != 0 {
+			t.Fatalf("compareVersions(%q, %q) = %d", a, a, got)
+		}
+		bc, ac := compareVersions(b, c), compareVersions(a, c)
+		// a ≤ b ≤ c なら a ≤ c（どちらかが < なら a < c）。逆向き（a ≥ b ≥ c）も同じ
+		if ab <= 0 && bc <= 0 && (ac > 0 || (ab < 0 || bc < 0) && ac == 0) ||
+			ab >= 0 && bc >= 0 && (ac < 0 || (ab > 0 || bc > 0) && ac == 0) {
+			t.Fatalf("not transitive: %q, %q, %q give %d, %d, %d", a, b, c, ab, bc, ac)
+		}
+	})
 }
 
 // 偽の Releases を立てて、最新の版を読み、落として確かめ、自分自身を置きかえるところまで通す。
