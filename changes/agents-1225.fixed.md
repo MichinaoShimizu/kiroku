@@ -1,5 +1,0 @@
-- Claude Code: the agents a workflow runs (`subagents/workflows/`) are now counted. Their tokens, estimated cost, tool calls, edits and active time were missing; they appear as subagents of type `workflow`
-- Claude Code: "Format check" no longer reports the record kinds of Claude Code 2.1.358 (`api-request`, `tools-used`, `file-history-delta` and others) as unknown
-- Claude Code: the attachments Claude Code writes again after a compaction no longer count as activity, so a compaction while you are away doesn't extend the session
-- Codex: a turn stopped by a gateway spend limit (`gateway_spend_limit_exceeded`, Codex 0.178 and later) counts as a usage limit hit
-- Kiro Crew: one-off background calls are grouped per day with Crew's other background work instead of each becoming a session, and scheduled or app-written lines in an imported conversation no longer count as your prompts

@@ -1,1 +1,0 @@
-- The view adds a step to the browser's history each time you change the view (Calendar, Summary, Models, Pull requests), Week / Month or the period, so the browser's Back button returns to where you were instead of leaving kiroku. The address (such as `#view=sum&mode=week&d=2026-12-07`) opens the view at the same place, in the HTML file and under `kiroku serve`

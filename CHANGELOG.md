@@ -2,6 +2,58 @@
 
 Notable changes to kiroku, in the style of [Keep a Changelog](https://keepachangelog.com/). Add changes under `## Unreleased`; its contents decide the next version ([Semantic Versioning](https://semver.org/), see `sh tools/next-version.sh`), and each release on GitHub uses its section here as the release notes.
 
+## v5.5.0 - 2026-12-25
+
+### Added
+
+- The view adds a step to the browser's history each time you change the view (Calendar, Summary, Models, Pull requests), Week / Month or the period, so the browser's Back button returns to where you were instead of leaving kiroku. The address (such as `#view=sum&mode=week&d=2026-12-07`) opens the view at the same place, in the HTML file and under `kiroku serve`
+- Codex: GPT-6.3 Astra is priced (standard $8 / $40 per million input / output tokens, $16 / $60 over 272K input tokens; Fast at twice that)
+- A "Models" view puts the models in kiroku's price table on a map of price (per 1M tokens on your own token mix, log scale) and lineup position, with a table of context window, rates, the price multiple of your main model, what each position is good and less suited for, and your use in the last 30 days. The models you used most in those 30 days are marked on the map and in the table. Lineup position comes from the model's family and price, not from benchmark scores. Under the table, "Your results by model" compares what each model did in your own sessions in those 30 days (sessions where it wrote at least 80% of responses, models with 3 or more such sessions): a line comparing your main model with the one that cost least per commit, then cost per commit, share of sessions with a commit or PR, share of prompts with corrections or interruptions, and median cost per session
+- Claude Code: Claude Opus 5.6 (`claude-opus-5-6`: $4 input, $20 output, $5 / $8 cache writes for 5 minutes / 1 hour, $0.20 cache reads per million tokens) and Claude Sonnet 5.6 (`claude-sonnet-5-6`: $2, $10, $2.50 / $4, $0.10) are in the price table and in the Models view, with their 1M context window. Until now, sessions on them that Claude Code did not record a cost for were estimated at Opus 5 and Sonnet 5 rates, which was too high: Opus 5.6 by 25%, and 2.5 times for cache reads; Sonnet 5.6 by 2 times for cache reads
+- Codex: GPT-6.2 Cyber (`gpt-6.2-cyber`) is priced (standard $40 / $200 per million input / output tokens, $2 cached input; $80 / $300 and $4 over 272K input tokens). Its sessions had no estimated cost before
+
+### Changed
+
+- Release builds now use Go 1.27.5 instead of Go 1.26.12, so they stay on a supported Go release when Go 1.28 ships. Building from source still needs Go 1.26 or later
+- The pull requests page of `kiroku serve --prs` lays each card out in two columns on windows from 700px to 1279px wide (repository, title, status and last update on the left; sessions and prompts on the right), instead of leaving the right part of every card empty
+- Search results: the Sessions and Commits boxes reach down to the bottom of the window, show their scroll bar and fade at the bottom while more results are below. The project buttons show sessions and commits separately ("web-app 120 · 65", under "By project (sessions · commits)") instead of their sum, and the agent buttons say they count sessions
+- A usage limit hit where Claude Code's prepaid credit balance ran out is marked with a stack of coins, on the calendar and in the prompt flow, instead of the hourglass of a limit that resets
+- From input to output lists the amounts of the bands too thin for a label under the chart ("Bands too narrow to label")
+
+### Fixed
+
+- Claude Code: the agents a workflow runs (`subagents/workflows/`) are now counted. Their tokens, estimated cost, tool calls, edits and active time were missing; they appear as subagents of type `workflow`
+- Claude Code: "Format check" no longer reports the record kinds of Claude Code 2.1.358 (`api-request`, `tools-used`, `file-history-delta` and others) as unknown
+- Claude Code: the attachments Claude Code writes again after a compaction no longer count as activity, so a compaction while you are away doesn't extend the session
+- Codex: a turn stopped by a gateway spend limit (`gateway_spend_limit_exceeded`, Codex 0.178 and later) counts as a usage limit hit
+- Kiro Crew: one-off background calls are grouped per day with Crew's other background work instead of each becoming a session, and scheduled or app-written lines in an imported conversation no longer count as your prompts
+- Codex: automatic approval review (guardian) usage that is only in the requesting thread's rollout (ephemeral reviewers and the async scorer) is now counted, priced at the reviewer's model, and a pooled reviewer's response is counted once
+- Kiro Crew: when a Crew conversation on the KAS engine is counted as its Kiro IDE / CLI (V3) session and that session records no credits, the credits from Crew's usage records are kept on it instead of being dropped
+- Claude Code: a prompt written twice with the same `uuid` (Claude Code 2.1.339 could send the first message after a pause twice) is counted once
+- Reading a large Codex fork or subagent file that has no `thread_settings_applied` marker no longer keeps the whole file in memory while waiting for the marker
+- A usage limit hit and a "Credit balance is too low" hit within a minute of each other are no longer merged into one hit labelled as the credit balance running out; they are shown as two hits, each with its own label
+- Unit cost charts: the running average's value no longer overlaps the value of the period shown at the last point
+- Moving between sessions with ← → in the details keeps the week or month shown when the session falls in it, so moving back returns to the same session and the same week (a session that started on Sunday and ran into Monday left the calendar on the previous week)
+- Codex: a line inside an `apply_patch` Update File section that only looks like a file header (an indented `*** Update File: …` in the changed text) is no longer counted as another edited file. The edited-file list and the added and removed lines now read headers the same way as Code changes and Codex itself
+- Japanese view: "Copy as Markdown" wrote a credit-balance limit hit in English; it now uses the screen's label (クレジット残高が尽きた（クレジットを追加）)
+- Japanese view: the Kiro Crew line under Data sources says credits and 推定費用, as the rest of the view does, instead of クレジット and コスト
+- Japanese view: the Pull requests page status reads 「最後のコミットから 3 時間」 in Japanese word order, with 「：」 after each step name; formula day counts are spaced (「7 日」); Code changes counts read 「{n} 回の編集」
+- The calendar's usage-limit mark joins the session title with " · " like the credit-balance mark, instead of parentheses
+- `kiroku serve`: the cache for a faster start is no longer reused after the computer moves to a time zone that shares today's abbreviation and offset but has other daylight-saving rules (Denver and Phoenix in winter), which could put times without a zone in the wrong hour
+- Summary: the Worth a look mark next to "From input to output" announced itself as "Heaviest sessions" while opening "Long conversations"; it now has the name of the dialog it opens
+- Summary: with $10 or more so far, the end-of-period estimate in the cost tile dropped below the value at 1100–1440 px; the model mix now moves below instead. On phones, "· 2 credits over" in the top bar no longer breaks in the middle
+- Codex: gpt-5, gpt-5-mini, gpt-5-nano and gpt-5-pro, which OpenAI no longer lists, keep their last published prices, so older sessions (including gpt-5-codex) still show an estimated cost
+
+### Security
+
+- Kiro Crew: the earlier Kiro Agent conversations of an incognito or temporary conversation (`previous_sids` in Crew's `session_map.json`, and the `acp_session_id` of its usage records) are now shown with counts and times only. Their prompts and replies could appear in full as Kiro IDE / CLI (V3) sessions
+- `kiroku serve` warns once in the terminal when a browser opens it with the correct key in a `?key=` address (from kiroku before 1.0), and names the key file to delete so the key in that browser's history stops working.
+- "Copy as Markdown" of a session's prompt flow puts each prompt and reply inside a fenced block longer than any run of backticks in it, so a prompt or reply containing a line like `## AI · 10:00` or HTML can no longer forge a turn or insert HTML where the copy is pasted
+- `kiroku serve` changes the permissions of its cache folder, and writes, renames and deletes `serve-cache`, only inside the folder it checked and opened, so a cache folder swapped for a symbolic link after the check (for example in a shared `KIROKU_CACHE_DIR` without the sticky bit) is no longer changed to `0700` or written through; the other folders kiroku makes `0700` no longer follow a link swapped in after the check either
+- Private conversations (Kiro Crew incognito or temporary, and their copies in other agents' histories) no longer show whether a usage limit hit was a credit balance running out, which kiroku reads from the error text; they show the hit and its time only, like the reset time already
+- The release workflow builds and attests a `v*` tag only if the tagged commit is on `main`, so a tag put by mistake on a commit that never went through a pull request into `main` is not released (someone with write access could still tag a commit that removes the check)
+- A small `.zst` history file that expands past the 1 GiB limit is no longer read up to the limit: its size is checked first, and nothing in it is read. Before, a 316 KB file (1.3 GiB decompressed) in the archive folder used 6.7 GiB of memory and 74 seconds, and its lines still reached the view although it was reported as unreadable
+
 ## v5.4.0 - 2026-12-10
 
 ### Added

@@ -1,1 +1,0 @@
-- Codex: GPT-6.3 Astra is priced (standard $8 / $40 per million input / output tokens, $16 / $60 over 272K input tokens; Fast at twice that)
