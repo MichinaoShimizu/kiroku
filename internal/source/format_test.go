@@ -29,6 +29,10 @@ func TestClaudeFormat(t *testing.T) {
 		`{"type":"user","timestamp":"2026-09-30T01:00:00Z","version":"2.1.9","cwd":"/Users/alice/secret-project","message":{"role":"user","content":"fix it"}}`,
 		`{"type":"file-history-snapshot","messageId":"m1","snapshot":{}}`,
 		`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-09-30T01:00:01Z"}`,
+		// 2.1.358 が残す控えは、知っていて読まないもの
+		`{"type":"api-request","timestamp":"2026-09-30T01:00:01Z"}`, `{"type":"api-request-shape"}`, `{"type":"api-request-blob"}`,
+		`{"type":"api-request-route"}`, `{"type":"api-request-resumed"}`, `{"type":"atis-latch"}`, `{"type":"tools-used"}`,
+		`{"type":"call-started"}`, `{"type":"file-history-delta"}`,
 		`{"type":"brand-new-kind","timestamp":"2026-09-30T01:00:02Z","version":"2.1.10"}`,
 		`{"type":"brand-new-kind","timestamp":"2026-09-30T01:00:03Z"}`,
 		`{"type":"/Users/alice/secret-project","timestamp":"2026-09-30T01:00:04Z"}`,

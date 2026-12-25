@@ -70,6 +70,9 @@ func TestClaudeIdleCompactionNotActivity(t *testing.T) {
 		`{"type":"assistant","timestamp":"2026-09-30T01:05:00Z","message":{"id":"m1","model":"claude-sonnet-5-5","content":[{"type":"text","text":"直しました"}]}}`,
 		`{"type":"system","subtype":"compact_boundary","timestamp":"2026-09-30T01:59:00Z","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":120000,"idleCompaction":true}}`,
 		`{"type":"user","timestamp":"2026-09-30T01:59:01Z","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation..."}}`,
+		// 要約のあとに書き直す添付（2.1.358）
+		`{"type":"attachment","timestamp":"2026-09-30T01:59:02Z","attachment":{"type":"deferred_tools_delta"}}`,
+		`{"type":"attachment","timestamp":"2026-09-30T01:59:03Z","attachment":{"type":"skill_listing"}}`,
 	}
 	os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	bs := load(t, &Claude{Root: root})
@@ -89,6 +92,38 @@ func TestClaudeIdleCompactionNotActivity(t *testing.T) {
 	}
 	if s.NPrompts != 1 {
 		t.Errorf("プロンプト = %d, want 1", s.NPrompts)
+	}
+}
+
+// コンパクションのあとの添付でも、作業中に送った依頼（queued_command）と、ほかの行をはさんだあとの添付は活動に数える。
+func TestClaudeCompactTail(t *testing.T) {
+	att := func(typ string) core.Obj { return core.Obj{"type": "attachment", "attachment": core.Obj{"type": typ}} }
+	boundary := core.Obj{"type": "system", "subtype": "compact_boundary"}
+	var tail compactTail
+	for i, c := range []struct {
+		e    core.Obj
+		want bool
+	}{
+		{att("skill_listing"), false}, // コンパクションの前
+		{boundary, true},
+		{core.Obj{"type": "user", "isCompactSummary": true}, true},
+		{att("skill_listing"), true},
+		{att("queued_command"), false},
+		{att("skill_listing"), false},
+		{boundary, true},
+		{core.Obj{"type": "user"}, false},
+		{att("environment"), false},
+		{boundary, true},
+		{core.Obj{"type": "attachment", "attachment": "壊れた値"}, true},
+	} {
+		if got := tail.line(c.e); got != c.want {
+			t.Errorf("%d 行目 %v = %v, want %v", i, c.e, got, c.want)
+		}
+	}
+	// 元の会話の行から取り出した項目（originLine）でも、同じに見分ける
+	tail = true
+	if e := originLine([]byte(`{"type":"attachment","uuid":"a","attachment":{"type":"queued_command","prompt":"x"}}`)); tail.line(e) {
+		t.Errorf("originLine が attachment.type を落とした: %v", e)
 	}
 }
 

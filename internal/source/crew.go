@@ -137,16 +137,18 @@ func crewSidClaims(sid string) []string {
 
 // crewPrivateSids は、中身を残さない Crew の会話（incognito・temporary）の、わかっている backend の会話 ID を全部返す
 // （provider・今か前か・サブエージェントかによらない。並べて重なりを除く）:
-//   - session_map の sid と discarded_sid（flags の印か、会話の記録のメタデータで中身を残さない会話キーのもの）
+//   - session_map の sid・discarded_sid・previous_sids（Kiro Agent の会話で、巻き戻しなどで差しかわる前の ID を 8 個まで。
+//     Crew 0.17 の session_map_sids.py。flags の印か、会話の記録のメタデータで中身を残さない会話キーのもの）
 //   - サブエージェントの state.json の session_id（state.json が中身を残さないと示すか、親の会話キーが中身を残さないもの）
 //   - crew-log の会話の 1 行目（SessionHeader）の id と、session/opened の data.previous.sid（slot が中身を残さない会話キーのものか、
 //     crew-log の session/opened・session/class が記録した会話の class.memory が persistent でないもの。crewLogDir）
+//   - 使用量の記録（usage/tokens）の acp_session_id（slot が中身を残さない会話キーのもの。session_map から落ちた古い会話の ID も残る）
 //
 // loadCrew と違い、同じ sid が 2 つのキーにあっても片方に決めず、どちらかが中身を残さないなら出す。
 // 会話の記録は memory_mode を探すために読むが（crewFilePrivate）、中身は持たず、出さない。
 // 中身を残さない一時的なサブエージェントは state.json を書かないので（subagent_persistence.py）、その会話 ID はわからない。
 // session_map.json があるのに読めない（壊れている・大きすぎる・ふつうのファイルでない）ときは、どの会話キーが中身を残さないか
-// わからないので、厳しい側に倒して、state.json と crew-log からわかる会話 ID を全部出す。
+// わからないので、厳しい側に倒して、state.json・crew-log・使用量の記録からわかる会話 ID を全部出す。
 // priv は中身を残さない会話（loadCrew と同じものを渡せば、調べた結果を使い回す。nil なら作る）。
 // errs には、調べるのに読めなかったファイルを足す（nil なら足さない）。
 func crewPrivateSids(home string, priv *crewPrivacy, errs *fileErrs) []string {
@@ -191,6 +193,13 @@ func crewPrivateSids(home string, priv *crewPrivacy, errs *fileErrs) []string {
 		if m := core.Map(v); m != nil {
 			add(core.Str(m["sid"]))
 			add(core.Str(m["discarded_sid"]))
+			prev, ok := m["previous_sids"].([]any)
+			if !ok && m["previous_sids"] != nil { // Crew が書く形ではない。隠しきれていないかもしれないと伝える
+				errs.file(mapPath, errors.New("previous_sids is not a list"))
+			}
+			for _, id := range prev {
+				add(core.Str(id))
+			}
 		} else {
 			add(core.Str(v)) // 古い形は文字列だけ
 		}
@@ -211,6 +220,14 @@ func crewPrivateSids(home string, priv *crewPrivacy, errs *fileErrs) []string {
 			}
 			if d.dir != "" {
 				priv.files = append(priv.files, d.dir) // サブエージェントへの依頼（subagent/spawned の task）などが入っている
+			}
+		}
+	}
+	priv.usage(home, errs)
+	for slot, ids := range priv.usageSids {
+		if broken || priv.key(slot) {
+			for id := range ids {
+				add(id)
 			}
 		}
 	}
@@ -396,6 +413,9 @@ type crewPrivacy struct {
 	idx        *crewArchiveIndex      // 退避した記録（archive で作る）
 	logs       map[string]*crewLogDir // crew-log の会話のフォルダ → 読んだもの（crewLog で作る）
 	logList    *[]*crewLogDir         // crew-log の会話のフォルダ全部（crewLogs で作る。印をつけ終えたら nil でない）
+	turns      map[string][]crewTurn  // 使用量の記録（usage で作る。読み終えたら nil でない）
+	// usageSids は、使用量の記録の slot（まとめる前のもの）→ その行の acp_session_id（usage で作る）
+	usageSids map[string]map[string]bool
 	// files は、中身を残さない会話の Crew 自身の記録のフォルダ（サブエージェントの subagents/<id>/ と crew-log/sessions/<名前>/）。
 	// crewPrivateSids が集める（KiroCLI.PrivateFiles）
 	files []string
@@ -640,6 +660,11 @@ func spendKey(slot string) string {
 // memoryRun は記憶の整理（memory consolidation）の 1 回ごとの slot（memory-consolidation:<記憶の場所>:<uuid4 の 32 桁>。
 // Crew の llm_helpers.py が回ごとに作る）。
 var memoryRun = regexp.MustCompile(`^(memory-consolidation:.*):[0-9a-f]{32}$`)
+
+// oneShotSlot は、呼び出し 1 回ごとに作る slot（末尾が uuid4 の 32 桁。judge:<uuid>、<アプリ>-<名前>-<uuid> など）。
+// 行の surface が "bg:" で始まるもの（Crew の _BACKGROUND_CALL_SURFACE_PREFIX。どの会話のターンでもない裏方の呼び出し）だけを、
+// _bg と同じ裏方の処理にまとめる（そのままだと 1 回ごとに会話が 1 つできる）。
+var oneShotSlot = regexp.MustCompile(`[-:][0-9a-f]{32}$`)
 
 // crewSlot は使用量の記録の slot を、kiroku がまとめる単位にする。記憶の整理は回ごとに slot が変わるので、
 // 記憶の場所ごとにまとめる（crewOnly で、裏方の処理 _bg と同じく 1 日ごとのセッションにする）。
@@ -1088,9 +1113,12 @@ type crewRow struct {
 	role  string
 	text  string
 	tools []string
-	human bool   // meta.human が true（人が書いた行。Crew の history.HUMAN_TURN_META_KEY）
-	mid   string // meta.mid（Crew が行ごとにつける ID。dashboard/state.py の row_mid。なければ空）
-	kind  string // meta.kind（error の行の種類。crewLimitKind など。なければ空）
+	human bool // meta.human が true（人が書いた行。Crew の history.HUMAN_TURN_META_KEY）
+	// injected は meta.importedInjected が true（よそから取り込んだ会話で、予定やアプリが入れた user の行。
+	// history_schema.py の IMPORTED_INJECTED_TURN_META_KEY。取り込んだ行には human の目印がない）
+	injected bool
+	mid      string // meta.mid（Crew が行ごとにつける ID。dashboard/state.py の row_mid。なければ空）
+	kind     string // meta.kind（error の行の種類。crewLimitKind など。なければ空）
 	// resetAt は meta.reset_at（上限の行の、Crew がエラーの文から読んだ解除の時刻。UNIX 秒。なければ・読めなければ 0）
 	resetAt float64
 	rawTS   string // ts の値をそのまま（mid のない行を見分けるため。crewRowSet）
@@ -1430,7 +1458,8 @@ func readCrewTranscript(path string, errs *fileErrs) (meta crewMeta, rows []crew
 		r := crewRow{t: ts(e["ts"]), role: core.Str(e["role"]), text: core.TextOf(e["content"]), rawTS: fmt.Sprint(e["ts"])}
 		m := core.Map(e["meta"])
 		r.human, _ = m["human"].(bool) // Crew と同じく true だけ（"true" や 1 は数えない）
-		r.mid, _ = m["mid"].(string)   // Crew と同じく空でない文字列だけ（row_mid）
+		r.injected, _ = m["importedInjected"].(bool)
+		r.mid, _ = m["mid"].(string) // Crew と同じく空でない文字列だけ（row_mid）
 		r.kind, _ = m["kind"].(string)
 		r.echo = crewEchoRow(e)
 		if at, ok := m["reset_at"].(string); ok { // Crew は UTC の ISO 8601 の文字列で書く。ほかの形（数など）は読まない
@@ -1471,14 +1500,14 @@ func addCrewRows(s *core.Builder, rows []crewRow) {
 		switch {
 		case r.hidden && r.role == "user": // 中身を出さない行: 依頼の数と時刻だけ
 			s.Tick(r.t)
-			if !marked || r.human {
+			if (!marked || r.human) && !r.injected {
 				s.Prompt(r.t, crewPrivateText)
 			}
 		case r.hidden:
 			s.Agent(r.t)
 		case r.role == "user":
 			s.Tick(r.t)
-			if marked && !r.human || !marked && taskRunnerRow.MatchString(r.text) {
+			if r.injected || marked && !r.human || !marked && taskRunnerRow.MatchString(r.text) {
 				s.InjectAll(r.t, "agent", r.text)
 			} else {
 				s.Prompt(r.t, r.text)
@@ -1718,16 +1747,36 @@ func crewCount(v any) float64 {
 	return f
 }
 
+// usage は home の使用量の記録を読む（loadCrewUsage。1 回の読み込みで 1 度だけ。KiroCLI.Load と crewPrivateSids で使い回す）。
+func (p *crewPrivacy) usage(home string, errs *fileErrs) map[string][]crewTurn {
+	if p.turns == nil {
+		p.turns, p.usageSids = loadCrewUsage(home, errs)
+	}
+	return p.turns
+}
+
 // loadCrewUsage は usage/tokens/*.jsonl を会話キー（slot）ごとにまとめる。時刻の古い順。
-func loadCrewUsage(home string, errs *fileErrs) map[string][]crewTurn {
-	out := map[string][]crewTurn{}
+// sids は、行に書いてある slot ごとの acp_session_id（ほかの項目が壊れた行のものも）。
+func loadCrewUsage(home string, errs *fileErrs) (out map[string][]crewTurn, sids map[string]map[string]bool) {
+	out, sids = map[string][]crewTurn{}, map[string]map[string]bool{}
 	if home == "" {
-		return out
+		return out, sids
 	}
 	for _, p := range glob(filepath.Join(home, "usage", "tokens", "*.jsonl")) {
 		errs.file(p, core.ReadJSONL(p, func(e core.Obj) {
 			if core.Str(e["_type"]) != "tokens" {
 				return
+			}
+			// 会話 ID は会話に結びつけるのにだけ使う。形の合わないもの（壊れた行）は、書いていないものとして時刻で決める
+			acp := core.Str(e["acp_session_id"])
+			if !crewSidPattern.MatchString(acp) {
+				acp = ""
+			}
+			if raw := core.Str(e["slot"]); acp != "" && raw != "" {
+				if sids[raw] == nil {
+					sids[raw] = map[string]bool{}
+				}
+				sids[raw][acp] = true
 			}
 			t := ts(e["ts"])
 			c, ok := core.Num(e["credits"])
@@ -1738,13 +1787,9 @@ func loadCrewUsage(home string, errs *fileErrs) map[string][]crewTurn {
 			if d, ok := core.Num(e["duration_ms"]); ok && d > 0 {
 				start -= d / 1000
 			}
-			x := crewTurn{t: *t, start: start, credits: c, model: core.Str(e["model"]), provider: core.Str(e["provider"]), harness: core.Str(e["harness"]),
+			x := crewTurn{t: *t, start: start, credits: c, model: core.Str(e["model"]), provider: core.Str(e["provider"]), harness: core.Str(e["harness"]), acp: acp,
 				u:    core.Tokens{In: crewCount(e["input"]), Out: crewCount(e["output"]), CW: crewCount(e["cache_create"]), CR: crewCount(e["cache_read"])},
 				cost: crewCount(e["cost"]), ctx: -1, stop: core.Str(e["stop_reason"])}
-			// 会話 ID は会話に結びつけるのにだけ使う。形の合わないもの（壊れた行）は、書いていないものとして時刻で決める
-			if id := core.Str(e["acp_session_id"]); crewSidPattern.MatchString(id) {
-				x.acp = id
-			}
 			// コンテキストの使用率。窓がない・0 の行は使わない（Crew の context_occupancy と同じ）
 			if used, ok := core.Num(e["context_used"]); ok && used >= 0 && !math.IsInf(used, 0) {
 				if w, ok := core.Num(e["context_window"]); ok && w > 0 && !math.IsInf(w, 0) {
@@ -1752,13 +1797,16 @@ func loadCrewUsage(home string, errs *fileErrs) map[string][]crewTurn {
 				}
 			}
 			slot := crewSlot(core.Str(e["slot"]))
+			if strings.HasPrefix(core.Str(e["surface"]), "bg:") && oneShotSlot.MatchString(slot) {
+				slot = "_bg"
+			}
 			out[slot] = append(out[slot], x)
 		}))
 	}
 	for k := range out {
 		sort.SliceStable(out[k], func(i, j int) bool { return out[k][i].t < out[k][j].t })
 	}
-	return out
+	return out, sids
 }
 
 // crewElsewhere は、その行のトークンとドル額を、kiroku が別に読む履歴が記録しているか（crewOwnHistory）。

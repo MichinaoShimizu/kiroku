@@ -1,0 +1,1 @@
+- Kiro Crew: the earlier Kiro Agent conversations of an incognito or temporary conversation (`previous_sids` in Crew's `session_map.json`, and the `acp_session_id` of its usage records) are now shown with counts and times only. Their prompts and replies could appear in full as Kiro IDE / CLI (V3) sessions

@@ -17,7 +17,8 @@ import (
 	"github.com/MichinaoShimizu/kiroku/internal/core"
 )
 
-// Claude は Claude Code の履歴: <root>/<project>/<sessionId>.jsonl と <sessionId>/subagents/agent-<id>.jsonl。
+// Claude は Claude Code の履歴: <root>/<project>/<sessionId>.jsonl と <sessionId>/subagents/agent-<id>.jsonl
+// （ワークフローのエージェントは <sessionId>/subagents/workflows/<runId>/agent-<id>.jsonl）。
 // Archive は kiroku archive のコピーの場所（<保存場所>/claude。同じ並びで .jsonl.zst）。元の会話が消えていれば、コピーを読む。
 type Claude struct {
 	Root, Archive string
@@ -153,6 +154,7 @@ var subagentTools = map[string]bool{"Task": true, "Agent": true}
 
 type subFile struct {
 	agentID    string
+	workflow   bool // ワークフローのエージェント（workflowAgent）
 	start, end *float64
 	events     []core.Event
 	modelOrder []string
@@ -202,7 +204,7 @@ func loadSubagentFile(path string) (subFile, error) {
 		}
 	})
 	stem := stemOf(path)
-	f.agentID = strings.TrimPrefix(stem, "agent-")
+	f.agentID, f.workflow = strings.TrimPrefix(stem, "agent-"), workflowAgent(path)
 	if len(times) > 0 {
 		sort.Float64s(times)
 		f.start, f.end = &times[0], &times[len(times)-1]
@@ -296,8 +298,10 @@ func (c *Claude) Units() []Unit {
 		u := claudeUnit(path, ".jsonl")
 		if c.Archive != "" { // 再開した会話では、古いサブエージェントのファイルだけが消えていることがある。消えたものはコピーから読む
 			stem, proj := stemOf(path), filepath.Base(filepath.Dir(path))
-			for _, cp := range glob(filepath.Join(c.Archive, proj, stem, "subagents", "*.jsonl.zst")) {
-				if !isFile(filepath.Join(filepath.Dir(path), stem, "subagents", strings.TrimSuffix(filepath.Base(cp), ".zst"))) {
+			kept := filepath.Join(c.Archive, proj)
+			for _, cp := range claudeSubagents(filepath.Join(kept, stem), ".jsonl.zst") {
+				rel, err := filepath.Rel(kept, cp)
+				if err == nil && !isFile(filepath.Join(filepath.Dir(path), strings.TrimSuffix(rel, ".zst"))) {
 					u.Files = append(u.Files, cp)
 				}
 			}
@@ -455,7 +459,7 @@ func dropSeenSubagents(files, before []string) []string {
 		if strings.HasSuffix(b, ".zst") {
 			ext = ".jsonl.zst"
 		}
-		for _, f := range glob(filepath.Join(filepath.Dir(b), stemOf(b), "subagents", "*"+ext)) {
+		for _, f := range claudeSubagents(filepath.Join(filepath.Dir(b), stemOf(b)), ext) {
 			seen[stemOf(f)] = true
 		}
 	}
@@ -469,8 +473,25 @@ func dropSeenSubagents(files, before []string) []string {
 }
 
 func claudeUnit(path, ext string) Unit {
-	files := append([]string{path}, glob(filepath.Join(filepath.Dir(path), stemOf(path), "subagents", "*"+ext))...)
+	files := append([]string{path}, claudeSubagents(filepath.Join(filepath.Dir(path), stemOf(path)), ext)...)
 	return Unit{Key: path, Files: files}
+}
+
+// claudeSubagents は、会話のフォルダ dir（<project>/<sessionId>）にあるサブエージェントのファイル。
+// ワークフロー（Workflow ツール）のエージェントは subagents/workflows/<runId>/ に、ほかのサブエージェントと同じ形・同じ名前
+// （agent-<id>.jsonl）で残る。同じフォルダの journal.jsonl は実行の控えで、会話ではないので読まない。
+func claudeSubagents(dir, ext string) []string {
+	sub := filepath.Join(dir, "subagents")
+	if !isDir(sub) { // ほとんどの会話にはない
+		return nil
+	}
+	return append(glob(filepath.Join(sub, "*"+ext)), glob(filepath.Join(sub, "workflows", "*", "agent-*"+ext))...)
+}
+
+// workflowAgent は、サブエージェントのファイル path がワークフローのエージェントのものか（claudeSubagents）。
+func workflowAgent(path string) bool {
+	dir := filepath.Dir(filepath.Dir(path))
+	return filepath.Base(dir) == "workflows" && filepath.Base(filepath.Dir(dir)) == "subagents" // 会話の名前が workflows のものと分ける
 }
 
 // setAside は、Claude Code が上書きや削除の代わりに脇へ置いた古い会話ファイル
@@ -527,17 +548,28 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 	var versionT float64          // その行の時刻
 	var fm core.Format            // 形の手がかり（kiroku serve --check の「Format check」）
 	userSeen := map[string]bool{} // 依頼に数えた user の行の uuid
+	var tails [2]compactTail      // コンパクションの行と、そのすぐあとの添付（この会話の行と、ほかの会話から写した行）
 	readErr := fileErr(path, core.ReadJSONLBad(path, func(e core.Obj) {
 		typ := core.Str(e["type"])
 		if !claudeKinds[typ] {
 			fm.Kind(typ)
 		}
 		fm.SawVersion(core.Str(e["version"]))
+		// 数えない行（下で return する行）でも途切れないよう、先に見る。この会話の行は readKeys と同じ並びで見て、
+		// 「自身の行がコンパクションだけか」（ownCompactions）の判断とそろえる
+		t, inCompaction := ts(e["timestamp"]), false
+		if t != nil {
+			tail := &tails[0]
+			if copiedFrom(e, stem) != "" {
+				tail = &tails[1]
+			}
+			inCompaction = tail.line(e)
+		}
 		if origins.seenBefore(e, stem, path) {
 			return // 同じ会話の、先に数えるファイルにある行（/cd などで会話が別のプロジェクトのフォルダへ移った）
 		}
 		if origins.copied(e, stem) {
-			if t := ts(e["timestamp"]); t != nil && (branchAt == nil || *t > *branchAt) {
+			if t != nil && (branchAt == nil || *t > *branchAt) {
 				branchAt = t
 			}
 			if s.Project == "" {
@@ -579,7 +611,6 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			}
 			return
 		}
-		t := ts(e["timestamp"])
 		if t == nil {
 			return
 		}
@@ -591,11 +622,10 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 		// 人が離れて 54 分ほどたつと会話を要約し（idleCompaction）、その行が終わりの時刻を延ばして、
 		// 誰も作業していない活動の区切りを作ってしまうため。コンパクションそのものは下の Compact で数え、
 		// 手動の /compact は、打ったコマンドの行の時刻で作業に入る
-		compactLine, _ := e["isCompactSummary"].(bool)
-		compactLine = compactLine && typ == "user" || typ == "system" && core.Str(e["subtype"]) == "compact_boundary"
+		// 要約のすぐあとに Claude Code が書き直す添付（ツールやスキルの一覧など）も同じ（compactTail）
 		if typ == "assistant" {
 			s.Agent(t)
-		} else if !compactLine {
+		} else if !inCompaction {
 			s.Tick(t)
 		}
 		if s.Project == "" {
@@ -799,7 +829,10 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 		}
 		f := &files[i]
 		var c *call
-		if f.start != nil {
+		typ := "subagent"
+		if f.workflow { // Workflow ツールが動かしたもの。たまたま重なった Task / Agent の呼び出しにはつながない
+			typ = "workflow"
+		} else if f.start != nil {
 			k := sort.Search(len(free), func(j int) bool { return *free[j].start-5 > *f.start })
 			if j := tree.first(k, *f.start-5); j >= 0 {
 				c = free[j]
@@ -807,7 +840,7 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			}
 		}
 		if c == nil {
-			c = &call{typ: "subagent", start: f.start, end: f.end}
+			c = &call{typ: typ, start: f.start, end: f.end}
 			alone = append(alone, c)
 		}
 		c.file = f
@@ -939,7 +972,8 @@ func (c *Claude) LoadUnit(u Unit, emit func(*core.Builder)) error {
 // claudeKinds は、kiroku が知っている Claude Code の行の type（kiroku serve --check の「Format check」で、知らない種類に数えない）。
 // 読むもの: user・assistant・system・attachment・summary・custom-title・ai-title・cost-state。
 // 残りは、あることを知っていて、わざと読まないもの（ファイルの編集の控え・送る前の依頼の列・途中経過・最後の依頼の写し・
-// 会話の名前や色・モード・PR へのリンク・ワークツリー・置きかえた中身・要約の控えなど）。形は公開されていないので、実際の履歴に見えたものを並べる
+// 会話の名前や色・モード・PR へのリンク・ワークツリー・置きかえた中身・要約の控え・モデルへ送った中身の控えなど）。
+// 形は公開されていないので、実際の履歴に見えたものを並べる（api-request からあとは 2.1.358 で確かめた）
 var claudeKinds = map[string]bool{
 	"user": true, "assistant": true, "system": true, "attachment": true, "summary": true,
 	"custom-title": true, "ai-title": true, "cost-state": true,
@@ -947,6 +981,8 @@ var claudeKinds = map[string]bool{
 	"tag": true, "agent-name": true, "agent-color": true, "agent-setting": true, "pr-link": true,
 	"mode": true, "permission-mode": true, "worktree-state": true, "content-replacement": true,
 	"marble-origami-commit": true, "marble-origami-snapshot": true, "speculation-accept": true, "attribution-snapshot": true,
+	"api-request": true, "api-request-shape": true, "api-request-blob": true, "api-request-route": true, "api-request-resumed": true,
+	"atis-latch": true, "tools-used": true, "call-started": true, "file-history-delta": true,
 }
 
 // fileErr は、読めなかった履歴ファイルのエラーにファイル名をつける。
