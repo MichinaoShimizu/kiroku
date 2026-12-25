@@ -37,7 +37,7 @@ jobs:
           sh tools/screenshots/run.sh --html "$PWD/_site/index.html"
           python3 tools/screenshots/ogp.py _site/index.html "https://michinaoshimizu.github.io/kiroku/" # SNS のリンクカード（デモページだけ）
           cp docs/og.png _site/og.png
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
