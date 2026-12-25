@@ -3,6 +3,7 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -927,6 +928,60 @@ func TestKiroCrewTaskRunnerRows(t *testing.T) {
 	}
 	if b == nil || len(b.Notes) != 1 || b.Notes[0].Kind != "agent" || !strings.HasPrefix(b.Notes[0].Text, "[Task: tasks.md]") {
 		t.Errorf("仕組みが入れた行 = %+v", b)
+	}
+}
+
+// よそから取り込んだ会話で、予定やアプリが入れた user の行（meta.importedInjected が true）は、目印のない記録でも人の依頼に数えない。
+func TestKiroCrewImportedInjectedRows(t *testing.T) {
+	kiro, crew := t.TempDir(), t.TempDir()
+	writeFiles(t, kiro, map[string]string{"sessions/cli/.keep": ""})
+	writeFiles(t, crew, map[string]string{
+		"sessions/slack_C1_7.jsonl": `{"_type": "metadata", "title": "取り込んだ会話"}
+{"role": "user", "content": "人の依頼", "ts": "2026-09-29T09:00:00+00:00"}
+{"role": "assistant", "content": "はい", "ts": "2026-09-29T09:01:00+00:00"}
+{"role": "user", "content": "予定の実行", "ts": "2026-09-29T09:10:00+00:00", "meta": {"importedInjected": true}}
+{"role": "user", "content": "続けて", "ts": "2026-09-29T09:20:00+00:00", "meta": {"importedInjected": "true"}}
+`,
+	})
+	b := find(load(t, &KiroCLI{Home: kiro, CrewHome: crew}), "crew:slack_C1_7")
+	if got := strings.Join(promptTexts(b), "|"); got != "人の依頼|続けて" {
+		t.Errorf("依頼 = %q, want 人の依頼|続けて", got)
+	}
+	if b == nil || len(b.Notes) != 1 || b.Notes[0].Kind != "agent" || b.Notes[0].Text != "予定の実行" {
+		t.Errorf("仕組みが入れた行 = %+v", b)
+	}
+}
+
+// 1 回ごとに slot の変わる裏方の呼び出し（surface が "bg:" で始まり、slot の末尾が 32 桁の乱数）は、_bg と同じ 1 日ごとのセッションにまとめる。
+// どちらかだけの行は、もとの slot のまま。
+func TestKiroCrewOneShotBackground(t *testing.T) {
+	defer func(l *time.Location) { time.Local = l }(time.Local)
+	time.Local = time.UTC
+	kiro, crew := t.TempDir(), t.TempDir()
+	writeFiles(t, kiro, map[string]string{"sessions/cli/.keep": ""})
+	row := func(slot, surface string) string {
+		return fmt.Sprintf(`{"_type": "tokens", "ts": "2026-09-29T01:00:00+00:00", "slot": %q, "surface": %q, "provider": "acp", "model": "auto", "credits": 0.25}`, slot, surface)
+	}
+	writeFiles(t, crew, map[string]string{
+		"usage/tokens/2026-09-29.jsonl": strings.Join([]string{
+			row("_bg", "bg:title"),
+			row("judge:0123456789abcdef0123456789abcdef", "bg:judge"),
+			row("notes-summary-fedcba9876543210fedcba9876543210", "bg:app"),
+			row("chat:0123456789abcdef0123456789abcdef", "dashboard"),
+			row("dashboard:chat-1-100", "bg:judge"),
+		}, "\n") + "\n",
+	})
+	got := map[string]float64{}
+	for _, b := range load(t, &KiroCLI{Home: kiro, CrewHome: crew}) {
+		got[b.ID] = sumCredits(b.Credits)
+	}
+	want := map[string]float64{
+		"crew:_bg:2026-09-29":                        0.75,
+		"crew:chat:0123456789abcdef0123456789abcdef": 0.25,
+		"crew:dashboard:chat-1-100":                  0.25,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("セッションごとのクレジット = %v, want %v", got, want)
 	}
 }
 

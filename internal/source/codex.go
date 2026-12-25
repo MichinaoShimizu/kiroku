@@ -1382,7 +1382,8 @@ func codexFull(info core.Obj) bool {
 
 // codexLimitError は、ターンを止めたエラー（ErrorEvent の codex_error_info）が利用上限か。
 // usage_limit_exceeded は使用量の上限（ChatGPT のプランの 429 usage_limit_reached、クォータ切れなど）、
-// api_key_spend_limit_exceeded・project_spend_limit_exceeded・organization_spend_limit_exceeded は API の使用額の上限
+// api_key_spend_limit_exceeded・project_spend_limit_exceeded・organization_spend_limit_exceeded は API の使用額の上限、
+// gateway_spend_limit_exceeded は組織のゲートウェイの使用額の上限（0.178 から）
 // （protocol.rs の CodexErrorInfo::is_usage_limit が使用量の上限に数えるもの）、
 // rate_limit_exceeded は API のレート制限。context_window_exceeded（会話が長すぎる）や
 // session_budget_exceeded（Codex 自身の予算）は利用上限ではない。
@@ -1393,7 +1394,7 @@ func codexLimitError(e core.Obj) bool {
 	switch core.Str(e["codex_error_info"]) {
 	case "usage_limit_exceeded":
 		return !strings.Contains(core.Str(e["message"]), codexUsageNotIncluded)
-	case "rate_limit_exceeded", "api_key_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_spend_limit_exceeded":
+	case "rate_limit_exceeded", "api_key_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_spend_limit_exceeded", "gateway_spend_limit_exceeded":
 		return true
 	}
 	return false

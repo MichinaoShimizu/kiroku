@@ -50,6 +50,11 @@ func TestKiroCrewKASYieldsToV3(t *testing.T) {
 	const (
 		pub  = "sess_0b7c1e2a-1111-4c1d-9a0e-00000000a001"
 		priv = "sess_0b7c1e2a-2222-4c1d-9a0e-00000000a002"
+		// 巻き戻しなどで差しかわる前の会話（previous_sids。Crew 0.17）
+		oldPub  = "sess_0b7c1e2a-3333-4c1d-9a0e-00000000a003"
+		oldPriv = "sess_0b7c1e2a-4444-4c1d-9a0e-00000000a004"
+		// session_map から落ち、使用量の行にだけ ID が残る会話
+		usedPriv = "sess_0b7c1e2a-5555-4c1d-9a0e-00000000a005"
 	)
 	writeFiles(t, kiro, mergeFiles(map[string]string{"sessions/cli/.keep": ""},
 		kasSession(pub, "/w", "Fix the parser", 2), kasSession(priv, "/w", "SECRET prompt", 3)))
@@ -57,9 +62,10 @@ func TestKiroCrewKASYieldsToV3(t *testing.T) {
 		return fmt.Sprintf(`{"_type": "tokens", "ts": "2026-11-24T10:00:31+00:00", "slot": %q, "provider": "acp", "harness": "kas", "acp_session_id": %q, "model": "claude-sonnet-4.5", "credits": %g, "duration_ms": 30000}`, slot, sid, credits)
 	}
 	writeFiles(t, crew, map[string]string{
-		"session_map.json": `{"dashboard:chat-1-100": {"sid": "` + pub + `", "provider": "kas", "cwd": "/w"},
- "dashboard:chat-2-200": {"sid": "` + priv + `", "provider": "kas", "cwd": "/w", "flags": {"incognito": true}}}`,
-		"usage/tokens/2026-11-24.jsonl": row("dashboard:chat-1-100", pub, 2) + "\n" + row("dashboard:chat-2-200", priv, 3) + "\n",
+		"session_map.json": `{"dashboard:chat-1-100": {"sid": "` + pub + `", "provider": "kas", "cwd": "/w", "previous_sids": ["` + oldPub + `"]},
+ "dashboard:chat-2-200": {"sid": "` + priv + `", "provider": "kas", "cwd": "/w", "previous_sids": ["` + oldPriv + `", 7, null], "flags": {"incognito": true}}}`,
+		"usage/tokens/2026-11-24.jsonl": row("dashboard:chat-1-100", pub, 2) + "\n" + row("dashboard:chat-2-200", priv, 3) + "\n" +
+			`{"_type": "tokens", "slot": "dashboard:chat-2-200", "acp_session_id": "` + usedPriv + `"}` + "\n",
 		"sessions/dashboard_chat-1-100.jsonl": `{"_type": "metadata", "title": "KAS で直す"}` + "\n" +
 			`{"role": "user", "content": "Fix the parser", "ts": "2026-11-24T10:00:01+00:00", "meta": {"human": true}}` + "\n",
 	})
@@ -91,10 +97,18 @@ func TestKiroCrewKASYieldsToV3(t *testing.T) {
 	if !slices.Contains(k.WithheldClaims(), "kiro-ide:"+priv) {
 		t.Errorf("WithheldClaims = %v, want the V3 copy of the private KAS conversation", k.WithheldClaims())
 	}
-	if slices.Contains(k.WithheldClaims(), "kiro-ide:"+pub) {
+	if slices.Contains(k.WithheldClaims(), "kiro-ide:"+pub) || slices.Contains(k.WithheldClaims(), "kiro-ide:"+oldPub) {
 		t.Errorf("WithheldClaims hides the persistent KAS conversation: %v", k.WithheldClaims())
 	}
+	if !slices.Contains(k.WithheldClaims(), "kiro-ide:"+oldPriv) {
+		t.Errorf("WithheldClaims = %v, want the earlier V3 copy (previous_sids) of the private KAS conversation", k.WithheldClaims())
+	}
 	claims, err := k.ScanWithheldClaims()
+	for _, c := range [][]string{k.WithheldClaims(), claims} {
+		if !slices.Contains(c, "kiro-ide:"+usedPriv) {
+			t.Errorf("claims = %v, want the conversation named only by a usage record of the private key", c)
+		}
+	}
 	if err != nil || !slices.Contains(claims, "kiro-ide:"+priv) {
 		t.Errorf("ScanWithheldClaims = %v, %v", claims, err)
 	}
@@ -102,6 +116,18 @@ func TestKiroCrewKASYieldsToV3(t *testing.T) {
 		if b.Claim == "kiro-ide:"+priv && !slices.Contains(k.WithheldClaims(), b.Claim) {
 			t.Errorf("the private KAS conversation's V3 session %q is not withheld", b.Claim)
 		}
+	}
+}
+
+// previous_sids が Crew の書く形（一覧）でなければ、隠しきれていないかもしれないと伝える。
+func TestKiroCrewPreviousSidsNotList(t *testing.T) {
+	crew := t.TempDir()
+	writeFiles(t, crew, map[string]string{
+		"session_map.json": `{"dashboard:chat-2-200": {"sid": "sess_a", "provider": "kas", "previous_sids": "sess_b", "flags": {"incognito": true}}}`,
+	})
+	claims, err := (&KiroCLI{CrewHome: crew}).ScanWithheldClaims()
+	if err == nil || !slices.Contains(claims, "kiro-ide:sess_a") {
+		t.Errorf("ScanWithheldClaims = %v, %v, want sess_a と、読めない previous_sids のエラー", claims, err)
 	}
 }
 

@@ -570,7 +570,7 @@ func (k *KiroCLI) Load(emit func(*core.Builder)) error {
 	var errs fileErrs
 	priv := newCrewPrivacy(k.CrewHome, k.CrewArchive) // 中身を残さない会話（loadCrew・loadCrewSpawns と同じものを使う）
 	crew := loadCrew(k.CrewHome, &errs, priv)
-	usage := loadCrewUsage(k.CrewHome, &errs)
+	usage := priv.usage(k.CrewHome, &errs)
 	k.crew, k.crewFixed, k.crewOnly, k.crewCr, k.crewText, k.crewElse, k.withheld, k.claims, k.private = 0, 0, 0, 0, 0, 0, nil, nil, nil
 	slotInfo := map[string]*CrewInfo{} // 使用量の記録の slot → Crew の情報（session_map の会話と、サブエージェント）
 	sids := make([]string, 0, len(crew))

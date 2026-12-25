@@ -200,7 +200,7 @@ func (o *claudeOrigins) evict(keep string) {
 }
 
 // originFields は、元の会話の行から読む項目（ほかの項目は組み立てずに読み飛ばす。大きな行でもメモリを使わない）。
-var originFields = []string{"uuid", "type", "subtype", "isCompactSummary", "requestId", "sessionId", "forkedFrom", "message", "timestamp"}
+var originFields = []string{"uuid", "type", "subtype", "isCompactSummary", "requestId", "sessionId", "forkedFrom", "message", "attachment", "timestamp"}
 
 // readKeys は、元の会話のファイルにある行のうち、元の会話が数える自身の行の印。元の会話の LoadUnit と同じく、
 // JSON として読めて（core.ReadJSONL が受け付ける）長すぎず、時刻があり、ほかの会話から写した行でない（copiedFrom が空）行だけ。
@@ -247,17 +247,19 @@ func (o *claudeOrigins) readKeys(path, id string) (map[uint64]struct{}, map[uint
 		o.mu.Unlock()
 	}()
 	r := bufio.NewReaderSize(lr, 1<<16)
+	var tail compactTail
 	for len(keys) < maxOriginKeys {
 		line, long, err := core.ReadLine(r, core.MaxLine)
 		if !long {
 			if e := originLine(line); e != nil && copiedFrom(e, id) == "" && ts(e["timestamp"]) != nil {
+				inCompaction := tail.line(e)
 				// uuid のない写した行とも突き合わせられるよう、組も入れる。行全体が JSON として正しいかは、印があるときだけ確かめる
 				ks := []string{lineKey(e), replyKey(e)}
 				if (ks[0] != "" || ks[1] != "") && json.Valid(line) {
 					for _, k := range ks {
 						if k != "" {
 							keys[o.hash(k)] = struct{}{}
-							if compactLine(e) {
+							if inCompaction {
 								compact[o.hash(k)] = struct{}{}
 							}
 						}
@@ -279,6 +281,23 @@ func compactLine(e core.Obj) bool {
 	return summary && typ == "user" || typ == "system" && core.Str(e["subtype"]) == "compact_boundary"
 }
 
+// compactTail は、会話の行を順に見て、コンパクションの行と、そのすぐあとに続く添付を見分ける。
+// Claude Code は要約のあと、ツール・スキル・エージェントの一覧や環境の添付を書き直す（2.1.358 で確かめた）。人が離れたあとの要約
+// （idleCompaction）でも、これは作業ではない。作業中に送った依頼（queued_command）は添付でも作業に数える。
+type compactTail bool
+
+// line は、時刻のある次の行 e が、コンパクションの行か、そのすぐあとの添付か。
+func (c *compactTail) line(e core.Obj) bool {
+	if compactLine(e) {
+		*c = true
+		return true
+	}
+	if core.Str(e["type"]) != "attachment" || core.Str(core.Map(e["attachment"])["type"]) == "queued_command" {
+		*c = false
+	}
+	return bool(*c)
+}
+
 // originLine は、行から突き合わせに使う項目だけを取り出す。長い uuid などは組み立てない（lineKey が使わない）。
 // 取り出さない値が JSON として正しいかは確かめない（readKeys が json.Valid で確かめる）。
 func originLine(line []byte) core.Obj {
@@ -295,7 +314,7 @@ func originLine(line []byte) core.Obj {
 			}
 		}
 	}
-	for _, f := range [][2]string{{"forkedFrom", "sessionId"}, {"message", "id"}} { // 中の sessionId・id だけを読む
+	for _, f := range [][2]string{{"forkedFrom", "sessionId"}, {"message", "id"}, {"attachment", "type"}} { // 中の sessionId・id・type だけを読む
 		if v := raw[f[0]]; len(v) > 0 {
 			if m, ok := topFields(v, []string{f[1]}); ok {
 				e[f[0]] = m

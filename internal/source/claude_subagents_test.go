@@ -489,3 +489,114 @@ func TestClaudeSubagentActivityBounds(t *testing.T) {
 		t.Errorf("セッション = %v, want [s1]（時刻のない会話は、サブエージェントだけではセッションにしない）", got)
 	}
 }
+
+// ワークフロー（Workflow ツール）のエージェントは subagents/workflows/<runId>/agent-<id>.jsonl に残る。会話のサブエージェントとして数え、
+// 時刻の重なる Agent の呼び出しにはつながない。同じフォルダの journal.jsonl は読まない。
+func TestClaudeWorkflowAgents(t *testing.T) {
+	root, arch := t.TempDir(), t.TempDir()
+	call := []string{
+		`{"type":"assistant","sessionId":"orig","uuid":"c1","timestamp":"2026-09-30T01:02:00Z","requestId":"rc","message":{"id":"mc","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"tool_use","id":"tc","name":"Agent","input":{"description":"調べる","subagent_type":"Explore"}}]}}`,
+		`{"type":"user","sessionId":"orig","uuid":"c2","timestamp":"2026-09-30T01:03:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tc","content":"done"}]}}`,
+	}
+	sub := filepath.Join("-Users-me-app", "orig", "subagents")
+	run := filepath.Join(sub, "workflows", "wf_1")
+	writeLines(t, filepath.Join(root, "-Users-me-app", "orig.jsonl"), append(slices.Clip(origLines), call...))
+	writeLines(t, filepath.Join(root, run, "agent-w1.jsonl"), []string{subLine("w1", 300)})
+	writeLines(t, filepath.Join(root, run, "journal.jsonl"), []string{subLine("j", 9999)})
+	// 元のファイルが消えて kiroku archive のコピーにだけ残ったもの。w1 は元のファイルがあるので読まない
+	zstFile(t, filepath.Join(arch, run, "agent-w1.jsonl.zst"), []string{subLine("w1", 300)}, false)
+	zstFile(t, filepath.Join(arch, run, "agent-w2.jsonl.zst"), []string{subLine("w2", 50)}, false)
+	zstFile(t, filepath.Join(arch, run, "journal.jsonl.zst"), []string{subLine("j", 9999)}, false)
+
+	c := &Claude{Root: root, Archive: arch}
+	files, _ := unitFiles(t, c)
+	if w := []string{"agent-w1.jsonl", "agent-w2.jsonl.zst"}; !slices.Equal(files["-Users-me-app/orig.jsonl"], w) {
+		t.Errorf("サブエージェント = %v, want %v", files, w)
+	}
+	bs := load(t, c)
+	if len(bs) != 1 {
+		t.Fatalf("セッション数 = %d, want 1", len(bs))
+	}
+	in := map[string]float64{}
+	n := map[string]int{}
+	for _, a := range bs[0].Finish(15).Subagents {
+		in[a.Type] += a.Usage.In
+		n[a.Type]++
+	}
+	if in["workflow"] != 350 || n["workflow"] != 2 || in["Explore"] != 0 || n["Explore"] != 1 || len(n) != 2 {
+		t.Errorf("種類ごとの入力トークン = %v・個数 = %v, want workflow 350・2 個と、使用量のない Explore 1 個", in, n)
+	}
+}
+
+// 移った会話で、先に数えるファイルのフォルダに同じワークフローのエージェントがあれば、あとのファイルからは除く。
+func TestClaudeMovedSessionDropsSeenWorkflowAgents(t *testing.T) {
+	root := t.TempDir()
+	for _, proj := range []string{"-Users-me-app-wt", "-Users-me-app"} {
+		lines := origLines
+		if proj == "-Users-me-app" {
+			lines = append(slices.Clip(origLines[:3]), userLine("orig", "only-old", "古い依頼"))
+		}
+		writeLines(t, filepath.Join(root, proj, "orig.jsonl"), lines)
+		writeLines(t, filepath.Join(root, proj, "orig", "subagents", "workflows", "wf_1", "agent-w1.jsonl"), []string{subLine("w1", 300)})
+	}
+	files, _ := unitFiles(t, &Claude{Root: root})
+	if n := len(files["-Users-me-app-wt/orig.jsonl"]) + len(files["-Users-me-app/orig.jsonl"]); n != 1 {
+		t.Errorf("ワークフローのエージェント = %v, want どちらか 1 つのファイルにだけ", files)
+	}
+}
+
+// あとのファイル（-b）の自身の行がコンパクションとそのあとの添付だけなら、そのファイルからセッションを出さず、最初に数えるファイルが
+// サブエージェントを引き取る。ほかの行（先に数えるファイルにもある行）をはさんだ添付は自身の行で、あとのファイルで数える。
+// どちらでも、サブエージェントは 1 回数える（readKeys と LoadUnit が同じ並びで見る）。
+func TestClaudeCompactTailAcrossFiles(t *testing.T) {
+	boundary := `{"type":"system","subtype":"compact_boundary","uuid":"cb","sessionId":"orig","timestamp":"2026-09-30T05:00:00Z","compactMetadata":{"trigger":"auto"}}`
+	summary := `{"type":"user","isCompactSummary":true,"uuid":"cs","sessionId":"orig","timestamp":"2026-09-30T05:00:01Z","message":{"role":"user","content":"s"}}`
+	att := `{"type":"attachment","uuid":"a1","sessionId":"orig","timestamp":"2026-09-30T05:00:05Z","attachment":{"type":"skill_listing"}}`
+	title := `{"type":"ai-title","sessionId":"orig","aiTitle":"T","timestamp":"2026-09-30T05:00:03Z"}`
+	more := userLine("orig", "zz", "あとの依頼")
+	o := slices.Clip(origLines)
+	for _, c := range []struct {
+		name     string
+		a, b     []string
+		sessions int
+	}{
+		{"コンパクションは先のファイルにもある", append(o, boundary, summary), append(o, boundary, summary, att), 1},
+		{"先のファイルにある行をはさむ", append(o, more), append(o, boundary, more, att), 2},
+		{"時刻のある名前の行をはさむ", o, append(o, boundary, summary, title, att), 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeLines(t, filepath.Join(root, "-a", "orig.jsonl"), c.a)
+			writeLines(t, filepath.Join(root, "-b", "orig.jsonl"), c.b)
+			writeLines(t, filepath.Join(root, "-b", "orig", "subagents", "agent-1.jsonl"), []string{subLine("s", 77)})
+			n, in, compactions := 0, 0.0, 0
+			for _, b := range load(t, &Claude{Root: root}) {
+				s := b.Finish(15)
+				if s == nil {
+					continue
+				}
+				n++
+				compactions += len(s.Compactions)
+				for _, a := range s.Subagents {
+					in += a.Usage.In
+				}
+			}
+			if n != c.sessions || in != 77 || compactions != 2 {
+				t.Errorf("セッション %d・入力トークン %v・コンパクション %d, want %d・77・2（元の会話のものと、あとのもの）", n, in, compactions, c.sessions)
+			}
+		})
+	}
+}
+
+// 会話の名前がたまたま workflows でも、その subagents/ のものはふつうのサブエージェント。
+func TestWorkflowAgentPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		filepath.Join("p", "s", "subagents", "workflows", "wf_1", "agent-a.jsonl"): true,
+		filepath.Join("p", "workflows", "subagents", "agent-a.jsonl"):              false,
+		filepath.Join("p", "s", "subagents", "agent-a.jsonl"):                      false,
+	} {
+		if got := workflowAgent(p); got != want {
+			t.Errorf("workflowAgent(%s) = %v, want %v", p, got, want)
+		}
+	}
+}
