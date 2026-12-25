@@ -144,13 +144,10 @@ jobs:
             echo "Next version from changes/ and ## Unreleased: $(sh tools/next-version.sh)"
           fi
 
-  # install.sh が最新のリリースを落として置けるか（macOS は shasum、Linux は sha256sum の道を通る）
+  # install.sh が最新のリリースを落として置けるか（Linux。sha256sum の道）。macOS は install-macos.yml
   install-script:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: install-script (ubuntu-latest)
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       attestations: read # gh attestation verify で、リリースの出どころの証明を読む
@@ -159,20 +156,6 @@ jobs:
         with:
           persist-credentials: false # トークンを .git に残さない（後のステップから読めないように）
       - name: install
-        run: |
-          # 前の決まった名前（.kiroku.new）に置いたリンクの先には書かないこと、一時ファイルを残さないこと、755 で置くことも確かめる
-          mkdir -p "$RUNNER_TEMP/bin"
-          ln -s "$RUNNER_TEMP/victim" "$RUNNER_TEMP/bin/.kiroku.new"
-          KIROKU_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
-          "$RUNNER_TEMP/bin/kiroku" --version
-          test ! -e "$RUNNER_TEMP/victim"
-          test -z "$(find "$RUNNER_TEMP/bin" -name '.kiroku.*' ! -name .kiroku.new)"
-          test -n "$(find "$RUNNER_TEMP/bin/kiroku" -perm 0755)"
-      # 出どころの証明（gh attestation verify）を必ず確かめる道。gh はランナーに入っている
-      - name: install (attestation required)
         env:
           GH_TOKEN: ${{ github.token }}
-          KIROKU_REQUIRE_ATTESTATION: "1"
-        run: |
-          KIROKU_INSTALL_DIR="$RUNNER_TEMP/bin-attested" sh install.sh
-          "$RUNNER_TEMP/bin-attested/kiroku" --version
+        run: sh tools/install-check.sh "$RUNNER_TEMP/install-check"
