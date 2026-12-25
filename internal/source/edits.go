@@ -63,8 +63,7 @@ func CodeEdits(path string) (edits []core.CodeEdit, cut bool, err error) {
 		id := core.Str(p["call_id"])
 		switch core.Str(p["type"]) {
 		case "function_call":
-			var args any
-			json.Unmarshal([]byte(core.Str(p["arguments"])), &args)
+			args := codexArgs(p)
 			push(id, t, core.PatchDiff(codexPatchText(core.Str(p["name"]), args))...)
 		case "custom_tool_call":
 			push(id, t, core.PatchDiff(codexPatchText(core.Str(p["name"]), core.Str(p["input"])))...)

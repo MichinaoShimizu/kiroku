@@ -1515,3 +1515,25 @@ func TestCodexOwnByTime(t *testing.T) {
 		}
 	}
 }
+
+// 引数の文字列に入った JSON は、値が多すぎれば読まない（数 KB の .zst で何 GB ものメモリを使わせられるため）。
+func TestCodexArgsTooManyValues(t *testing.T) {
+	old := core.MaxValues
+	core.MaxValues = 1000
+	defer func() { core.MaxValues = old }()
+	if got := codexArgs(core.Obj{"arguments": `{"cmd":"ls"}`}); core.Str(core.Map(got)["cmd"]) != "ls" {
+		t.Errorf("ふつうの引数 = %v", got)
+	}
+	if got := codexArgs(core.Obj{"arguments": `{"cmd":"ls","x":[` + strings.Repeat("0,", 1000) + `0]}`}); got != nil {
+		t.Errorf("値の多すぎる引数を読んだ: %.80v", got)
+	}
+}
+
+// session_meta を探すときも、行の多すぎる .zst は断る（前は 6 KB のファイル 1 つに 5 秒かけていた）。
+func TestCodexHeadRefusesTooManyLines(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rollout-x.jsonl.zst")
+	zstFile(t, p, []string{strings.Repeat("{}\n", 200_000)}, false)
+	if h := readCodexHead(p); h.ok || h.err == nil || !strings.Contains(h.err.Error(), core.ErrZstdTooManyLines.Error()) {
+		t.Errorf("head = %+v, want %v", h, core.ErrZstdTooManyLines)
+	}
+}

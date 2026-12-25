@@ -472,8 +472,9 @@ func readCodexHead(path string) codexHead {
 	}
 	defer f.Close()
 	var src io.Reader = f
-	if strings.HasSuffix(path, ".zst") {
-		d, err := core.NewZstdReader(f)
+	zst := strings.HasSuffix(path, ".zst")
+	if zst {
+		d, err := core.NewZstdFileReader(f) // LoadUnit と同じ上限（session_meta のない短い行ばかりの .zst を、何秒もかけて読まない）
 		if err != nil {
 			return codexHead{err: fileErr(path, err)}
 		}
@@ -482,9 +483,9 @@ func readCodexHead(path string) codexHead {
 	}
 	r := bufio.NewReaderSize(src, 1<<16)
 	for {
-		line, long, err := core.ReadLine(r, core.MaxLine) // 長すぎる行は飛ばす（LoadUnit が読めない行として知らせる）
+		line, long, err := core.ReadLine(r, core.MaxLine) // 長すぎる行・値の多すぎる行は飛ばす（LoadUnit が読めない行として知らせる）
 		var e core.Obj
-		if !long && json.Unmarshal(line, &e) == nil && core.Str(e["type"]) == "session_meta" {
+		if !long && !(zst && core.TooManyValues(line)) && json.Unmarshal(line, &e) == nil && core.Str(e["type"]) == "session_meta" {
 			p := core.Map(e["payload"])
 			h := codexHead{ok: true, id: core.Str(p["id"]), parent: codexParent(p), start: ts(p["timestamp"])}
 			if h.start == nil {
@@ -611,6 +612,17 @@ func codexNewer(a codexHead, pa string, b codexHead, pb string) bool {
 func codexParent(p core.Obj) string {
 	spawn := core.Map(core.Get(p, "source", "subagent", "thread_spawn"))
 	return firstNonEmpty(core.Str(spawn["parent_thread_id"]), core.Str(p["parent_thread_id"]))
+}
+
+// codexArgs は、function_call の引数（文字列に入った JSON）。値が多すぎるもの（core.TooManyValues）は読まない。
+func codexArgs(p core.Obj) any {
+	raw := core.Str(p["arguments"])
+	if core.TooManyValues(raw) {
+		return nil
+	}
+	var args any
+	json.Unmarshal([]byte(raw), &args)
+	return args
 }
 
 // LoadUnit は 1 つのまとまり（Units の 1 つ）を読む。
@@ -875,8 +887,7 @@ func (c *Codex) LoadUnit(u Unit, emit func(*core.Builder)) error {
 			case "response_item":
 				switch core.Str(p["type"]) {
 				case "function_call":
-					var args any
-					json.Unmarshal([]byte(core.Str(p["arguments"])), &args)
+					args := codexArgs(p)
 					s.Tool(core.Str(p["name"]), args)
 					codexEdited(s, core.Str(p["name"]), args)
 					prs.call(core.Str(p["call_id"]), core.Str(p["name"]), args, t)
