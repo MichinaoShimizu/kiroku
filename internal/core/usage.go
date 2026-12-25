@@ -7,7 +7,7 @@ import (
 )
 
 // Prices は Anthropic のモデルの料金。USD / 100 万トークン: 入力, 出力, キャッシュ書き込み(5分), キャッシュ書き込み(1時間), キャッシュ読み込み。
-// 出典: https://platform.claude.com/docs/en/about-claude/pricing （2026-11 時点）。--prices で上書きできる。
+// 出典: https://platform.claude.com/docs/en/about-claude/pricing （2026-12 時点）。--prices で上書きできる。
 // 公式の数字の控えは docs/upstream/anthropic-pricing.md（tools/prices が作る）。TestPricesMatchUpstream が食い違いを見つける。
 // モデル ID の先頭一致で引く（長いキーが優先）。サブスクリプションの請求額とは別物。
 // PricesAsOf は収録した料金の時点。画面にも出す。料金表を更新したら合わせて変える。
@@ -20,6 +20,7 @@ var Prices = map[string][5]float64{
 	"claude-mythos-5-1": {10, 50, 12.5, 20, 0.25},
 	"claude-fable-5":    {10, 50, 12.5, 20, 1.0},
 	"claude-mythos-5":   {10, 50, 12.5, 20, 1.0},
+	"claude-opus-5-6":   {4, 20, 5, 8, 0.20},
 	"claude-opus-5-5":   {4, 20, 5, 8, 0.20},
 	"claude-opus-5":     {5, 25, 6.25, 10, 0.50},
 	"claude-opus-4-8":   {5, 25, 6.25, 10, 0.50},
@@ -28,6 +29,7 @@ var Prices = map[string][5]float64{
 	"claude-opus-4-5":   {5, 25, 6.25, 10, 0.50},
 	"claude-opus-4-1":   {15, 75, 18.75, 30, 1.50},
 	"claude-opus-4":     {15, 75, 18.75, 30, 1.50},
+	"claude-sonnet-5-6": {2, 10, 2.5, 4, 0.10},
 	"claude-sonnet-5-5": {2, 10, 2.5, 4, 0.10},
 	"claude-sonnet-5":   {2, 10, 2.5, 4, 0.20},
 	"claude-sonnet-4-6": {3, 15, 3.75, 6, 0.30},
@@ -56,7 +58,7 @@ var LongPrices = map[string]LongPrice{
 // 入力（キャッシュなし）, 出力, キャッシュ書き込み, キャッシュ書き込み（同じ値）, キャッシュ済み入力。
 // キャッシュ書き込みは公式の 30 分の書き込み（30m write）の料金。公式には 12 時間の書き込み（12h write）もあるが、
 // Codex は履歴に TTL を書かない（どちらで書いたかわからない）ので使わない。
-// 出典: https://developers.openai.com/api/docs/pricing の Standard（短いコンテキスト）、Specialized models の Cyber と Codex（2026-11 時点）。
+// 出典: https://developers.openai.com/api/docs/pricing の Standard（短いコンテキスト）、Specialized models の Cyber と Codex（2026-12 時点）。
 // 公式にキャッシュ書き込み・キャッシュ済み入力の料金がない（"-"）モデルは、その分も入力の料金にする。
 // 公式の数字の控えは docs/upstream/openai-pricing.md。Fast・Ultrafast・Flex は OpenAITiers（Codex の service_tier で選ぶ）。
 // Batch・データ所在地の上乗せは入れていない。
@@ -85,6 +87,7 @@ var OpenAIPrices = map[string][5]float64{
 	"gpt-5.5":       {5, 30, 5, 5, 0.5},
 	"gpt-5.5-pro":   {30, 180, 30, 30, 30},
 	// Specialized models の Cyber の行（short context と long context の 2 行）
+	"gpt-6.2-cyber":         {40, 200, 50, 50, 2},
 	"gpt-6-cyber":           {20, 100, 25, 25, 2},
 	"gpt-5.6-cyber":         {12.5, 75, 15.625, 15.625, 1.25}, // 長いコンテキストの料金はない
 	"gpt-5.5-cyber-preview": {12.5, 75, 12.5, 12.5, 1.25},     // 2026-10 までの表では gpt-5.5-cyber（renamedIDs）
@@ -110,6 +113,7 @@ var OpenAILongPrices = map[string][5]float64{
 	"gpt-6-astra":   {20, 75, 25, 25, 2},
 	"gpt-6.1-sol":   {4, 15, 5, 5, 0.2},
 	"gpt-6.1-terra": {2, 7.5, 2.5, 2.5, 0.1},
+	"gpt-6.2-cyber": {80, 300, 100, 100, 4},
 	"gpt-6-cyber":   {40, 150, 50, 50, 4},
 	"gpt-6-luna":    {0.2, 0.75, 0.25, 0.25, 0.02},
 	"gpt-6-sol":     {4, 15, 5, 5, 0.4},
@@ -142,7 +146,7 @@ type OpenAITier struct {
 }
 
 // OpenAITiers は、サービスティアごとの OpenAI の料金。出典は OpenAIPrices と同じページの Flex・Fast・Ultrafast の表と、
-// Specialized models の Fast の表の Codex（2026-11 時点）。キーの引き方は OpenAIPrices と同じ（PriceOf が当てたキーで引く）。
+// Specialized models の Fast の表の Codex（2026-12 時点）。キーの引き方は OpenAIPrices と同じ（PriceOf が当てたキーで引く）。
 // ティアの表にないモデル（Fast の gpt-5.5-pro など）や、長いコンテキストの料金がティアにないモデル（Fast の gpt-5.5 など）は、
 // 標準の料金で見積もり、画面の「Data sources」で知らせる（Event.TierStd）。--prices で上書きしたモデルは、どのティアでもその料金。
 var OpenAITiers = map[string]OpenAITier{

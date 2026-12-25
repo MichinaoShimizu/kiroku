@@ -37,7 +37,7 @@ func TestModelCatalog(t *testing.T) {
 			t.Errorf("OpenAIPrices の %s がモデルの一覧にない（modelFamilies に系列を足す）", id)
 		}
 	}
-	for k, want := range map[string]string{"Anthropic/opus": "claude-opus-5-5", "Anthropic/haiku": "claude-haiku-5-5", "OpenAI/astra": "gpt-6.3-astra", "OpenAI/sol": "gpt-6.2-sol"} {
+	for k, want := range map[string]string{"Anthropic/opus": "claude-opus-5-6", "Anthropic/sonnet": "claude-sonnet-5-6", "Anthropic/haiku": "claude-haiku-5-5", "OpenAI/astra": "gpt-6.3-astra", "OpenAI/sol": "gpt-6.2-sol"} {
 		if cur[k] != want {
 			t.Errorf("%s の最新 = %q, want %q", k, cur[k], want)
 		}

@@ -361,3 +361,31 @@ func TestParseOpenAIPromotionNote(t *testing.T) {
 		}
 	}
 }
+
+// 2026-12 から、長いコンテキストの境目は「Above 272,000 input tokens, Long rates apply …」の文で書かれている
+// （週次の Prices ワークフローが、前の "Long context: >272K" だけを探して失敗していた）。前の書き方と同じ控えになり、数が食い違えば失敗する
+func TestParseOpenAIThresholdText(t *testing.T) {
+	const old = "Short context: ≤272K input tokens. Long context: >272K input tokens."
+	const text = "For models and service tiers with **Long** rates, use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request."
+	want, err := parseOpenAI(openaiPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := strings.ReplaceAll(openaiPage, old, text)
+	if page == openaiPage || strings.Contains(page, old) {
+		t.Fatal("the test page has no threshold to replace")
+	}
+	if got, err := parseOpenAI(page); err != nil || got != want {
+		t.Errorf("err=%v got\n%s", err, got)
+	}
+	for name, bad := range map[string]string{
+		"numbers differ":     strings.Replace(text, "Above 272,000", "Above 200,000", 1),
+		"not whole K":        strings.ReplaceAll(text, "272,000", "272,500"),
+		"only input charged": strings.Replace(text, "all input and output tokens", "the tokens above it", 1),
+		"disagrees with old": old + "\n\n" + strings.ReplaceAll(text, "272,000", "200,000"),
+	} {
+		if got, err := parseOpenAI(strings.ReplaceAll(openaiPage, old, bad)); err == nil {
+			t.Errorf("%s: no error, got\n%s", name, got)
+		}
+	}
+}
