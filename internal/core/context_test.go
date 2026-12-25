@@ -22,6 +22,8 @@ func TestContextWindowOf(t *testing.T) {
 		"claude-fable-5-2":           1e6,
 		"claude-mythos-5-2-20261101": 1e6,
 		"claude-fable-5-1":           1e6,
+		"claude-opus-5-6":            1e6,
+		"claude-sonnet-5-6":          1e6,
 		"claude-opus-5-5":            1e6,
 		"claude-opus-4-7":            1e6,
 		"claude-opus-4-6":            2e5, // [1m] の版は履歴から見分けられない

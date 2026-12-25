@@ -353,6 +353,9 @@ var (
 	openaiAnchor = regexp.MustCompile(`^<a id="[a-z0-9-]+"></a>`)
 	openaiPrice  = regexp.MustCompile(`^(?:\$(\d+(?:\.\d+)?)|-)$`)
 	openaiLong   = regexp.MustCompile(`Short context: ≤(\d+)K input tokens\. Long context: >(\d+)K input tokens\.`)
+	// 同じ境目の、2026-12 からの書き方（"… up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply …"）。
+	// 1,000 の倍数だけを受け付け、K の前の数字を取る
+	openaiLongText = regexp.MustCompile(`use \*\*Short\*\* for requests with up to (\d{1,3}),000 input tokens, including cached input\. Above (\d{1,3}),000 input tokens, Long rates apply to all input and output tokens in that request\.`)
 	// サービスティアの表の下の、期間限定の料金の注記（2026-12 から。表のほうに期間限定の料金が入る）:
 	// "Promotional Ultrafast pricing for GPT-6.2 Astra and Sol ends February 28, 2027 (Pacific time). Starting March 1, Ultrafast costs 6× the Standard rate for these models."
 	// 名前は "GPT-<版> <名前>" と、同じ版の "and <名前>"。この形でなければ推測せずに失敗する
@@ -390,11 +393,10 @@ func parseOpenAI(page string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("standard: %w", err)
 	}
-	m := openaiLong.FindStringSubmatch(strings.Join(lines, "\n"))
-	if m == nil || m[1] != m[2] {
-		return "", errors.New("no short / long context threshold")
+	threshold, err := openaiThreshold(strings.Join(lines, "\n"))
+	if err != nil {
+		return "", err
 	}
-	threshold := m[1]
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Long context: more than %sK input tokens in one request (the whole request is billed at the long-context rates).\n\n", threshold)
@@ -618,6 +620,24 @@ func parseOpenAI(page string) (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+// openaiThreshold は、長いコンテキストの境目（"272" = 272K トークン）を読む。書き方は 2 つ（openaiLong・openaiLongText）あり、
+// ページに出てくるものがすべて同じ数でなければ失敗する。
+func openaiThreshold(page string) (string, error) {
+	threshold := ""
+	for _, re := range []*regexp.Regexp{openaiLong, openaiLongText} {
+		for _, m := range re.FindAllStringSubmatch(page, -1) {
+			if m[1] != m[2] || threshold != "" && threshold != m[1] {
+				return "", errors.New("the short / long context thresholds differ")
+			}
+			threshold = m[1]
+		}
+	}
+	if threshold == "" {
+		return "", errors.New("no short / long context threshold")
+	}
+	return threshold, nil
 }
 
 // firstTableLine は from から後で最初の表の行の行番号（なければ len(lines)）。

@@ -32,8 +32,12 @@ func TestPriceOfExactAndPrefix(t *testing.T) {
 		{"claude-mythos-5", "claude-mythos-5", true},
 		{"claude-haiku-5-5-20261001", "claude-haiku-5-5", true},
 		{"us.anthropic.claude-haiku-5-5-v1:0", "claude-haiku-5-5", true},
+		// Opus・Sonnet 5.6 は 5 のキーに当てない（2026-12 に料金表に足すまでは、5 の料金で高く見積もっていた）
+		{"claude-opus-5-6", "claude-opus-5-6", true},
+		{"claude-sonnet-5-6-20261215", "claude-sonnet-5-6", true},
+		{"us.anthropic.claude-opus-5-6-v1:0", "claude-opus-5-6", true},
 		// 新しいモデルに近い名前の料金を当てたもの
-		{"claude-opus-5-6", "claude-opus-5", false},
+		{"claude-opus-5-7", "claude-opus-5", false},
 		{"claude-sonnet-4-9-20270101", "claude-sonnet-4", false},
 		// OpenAI
 		{"gpt-5.5", "gpt-5.5", true},
@@ -41,6 +45,7 @@ func TestPriceOfExactAndPrefix(t *testing.T) {
 		{"gpt-5.5-cyber", "gpt-5.5-cyber-preview", true}, // 前の名前（renamedIDs）。gpt-5.5 の料金にしない
 		{"gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview", true},
 		{"gpt-6-cyber", "gpt-6-cyber", true},
+		{"gpt-6.2-cyber", "gpt-6.2-cyber", true},
 		{"gpt-5.6-cyber", "gpt-5.6-cyber", true},
 		{"gpt-5.4-mini-2026-03-17", "gpt-5.4-mini", true},
 		{"gpt-6.2-astra", "gpt-6.2-astra", true},

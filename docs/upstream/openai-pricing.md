@@ -3,7 +3,7 @@
 # OpenAI API prices
 
 - Source: https://developers.openai.com/api/docs/pricing.md
-- Fetched: 2026-12-12 (the last time these numbers changed)
+- Fetched: 2026-12-25 (the last time these numbers changed)
 
 USD per million tokens, standard rates. Only the numbers kiroku uses.
 
@@ -31,6 +31,7 @@ Long context: more than 272K input tokens in one request (the whole request is b
 | gpt-5.2 | 1.75 | 0.175 | - | 14 | - | - | - | - |
 | gpt-5.2-pro | 21 | - | - | 168 | - | - | - | - |
 | gpt-5.1 | 1.25 | 0.125 | - | 10 | - | - | - | - |
+| gpt-6.2-cyber | 40 | 2 | 50 | 200 | 80 | 4 | 100 | 300 |
 | gpt-6-cyber | 20 | 2 | 25 | 100 | 40 | 4 | 50 | 150 |
 | gpt-5.6-cyber | 12.5 | 1.25 | 15.625 | 75 | - | - | - | - |
 | gpt-5.5-cyber-preview | 12.5 | 1.25 | - | 75 | - | - | - | - |
