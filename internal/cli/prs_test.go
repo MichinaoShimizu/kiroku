@@ -365,7 +365,7 @@ func TestServePRsNeedsKey(t *testing.T) {
 	}
 	l.markReady()
 	key := strings.Repeat("ab", 32)
-	srv := httptest.NewServer(requireKey("127.0.0.1:8484", key, "", l.handler()))
+	srv := httptest.NewServer(requireKey(io.Discard, "127.0.0.1:8484", key, "", l.handler()))
 	defer srv.Close()
 	get := func(k string) int {
 		req, _ := http.NewRequest("GET", srv.URL+"/prs", nil)

@@ -71,7 +71,7 @@ func TestServeKey(t *testing.T) {
 // GET / だけは鍵なしで通す（履歴を入れない画面の骨組みを返すところ。TestServeShellHasNoHistory）。
 func TestRequireKey(t *testing.T) {
 	key := strings.Repeat("ab", 32)
-	h := requireKey("127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("history")) }))
+	h := requireKey(io.Discard, "127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("history")) }))
 	do := func(method, target string, hdr string, c *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, target, nil)
 		if hdr != "" {
@@ -195,7 +195,7 @@ func TestOpenCode(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "kiroku")
 	t.Setenv("KIROKU_CONFIG_DIR", dir)
 	key, _ := serveKey(true)
-	h := sameOrigin("127.0.0.1:8484", nil, requireKey("127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("history")) })))
+	h := sameOrigin("127.0.0.1:8484", nil, requireKey(io.Discard, "127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("history")) })))
 	do := func(method, target string, hdr map[string]string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, target, nil)
 		r.Host = "localhost:8484"
@@ -517,7 +517,7 @@ func TestLockedPageLanguage(t *testing.T) {
 		{"ja", "", lockedJA, oldJA},
 		{"fr", "ja-JP", lockedJA, oldJA}, // 知らない言語は指定なしと同じ
 	} {
-		h := requireKey("127.0.0.1:8484", key, c.lang, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		h := requireKey(io.Discard, "127.0.0.1:8484", key, c.lang, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 		for target, want := range map[string]string{"/data.json": c.locked, "/?key=" + key: c.old} {
 			req := httptest.NewRequest("GET", "http://127.0.0.1:8484"+target, nil)
 			req.Header.Set("Accept-Language", c.al)
@@ -559,7 +559,7 @@ func TestLockedPageDark(t *testing.T) {
 func TestHopKeyPageLang(t *testing.T) {
 	key := strings.Repeat("a", 64)
 	for lang, want := range map[string]string{"": `data-lang=""`, "en": `data-lang="en"`, "ja": `data-lang="ja"`, `x"><script>`: `data-lang=""`} {
-		h := requireKey("127.0.0.1:8484", key, lang, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		h := requireKey(io.Discard, "127.0.0.1:8484", key, lang, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8484/?code="+strings.Repeat("c", 64), nil))
 		body := rec.Body.String()
@@ -633,14 +633,10 @@ func TestOpenWithKeyReportsBrowserFailure(t *testing.T) {
 // 履歴に残っているので）。鍵そのものは出さない。違う鍵では何も出さない（鍵を当てられたかを知らせない）。鍵は変えない
 func TestOldKeyWarnsInTerminal(t *testing.T) {
 	var out bytes.Buffer
-	oldW := logw
-	logw = &out
-	t.Cleanup(func() { logw = oldW })
 	oldKeyWarn = sync.Once{}
 	t.Cleanup(func() { oldKeyWarn = sync.Once{} })
 	key := strings.Repeat("ab", 32)
-	h := requireKey("127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	logw = io.Discard // 最初の読み込みが終わったあと（live.start）と同じ。警告はそれでも出る
+	h := requireKey(&out, "127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	get := func(target string) int {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", target, nil)

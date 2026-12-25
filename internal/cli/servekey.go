@@ -143,13 +143,12 @@ func keyFileHint() string {
 // ?code=<使い捨てのコード> で開かれたら、中継のページ（hopKeyPage）が鍵を localStorage にしまい、
 // それを消した URL へ移る。GET / とマニフェスト（keyless）だけは鍵なしで通す。そこで返すのは履歴を入れていない画面の骨組みか
 // 読み込み中の画面で、画面が localStorage の鍵を付けて data.json を読む（ブックマークなどの移動ではヘッダーを付けられないため）。
+// out は警告の書き先（live の print）。logw は最初の読み込みのあと黙る（live.start）ので、ここでは使わない。
 // lang は --lang（"" ならブラウザーの言語）。中継のページと鍵のない案内の言語を、画面と同じ順で決めるのに使う。
-func requireKey(addr, key, lang string, next http.Handler) http.Handler {
+func requireKey(out io.Writer, addr, key, lang string, next http.Handler) http.Handler {
 	if !web.ValidLang(lang) {
 		lang = ""
 	}
-	// serve は最初の読み込みのあと logw を黙らせる（start）。警告はそのあとも出すので、いまの書き先を取っておく
-	out := logw
 	old := oldKeyCookie(addr)
 	_, port, _ := net.SplitHostPort(addr)
 	match := func(s string) bool { return subtle.ConstantTimeCompare([]byte(s), []byte(key)) == 1 }

@@ -605,6 +605,15 @@ func TestServeLive(t *testing.T) {
 	if code, body, _ := fetchHost(t, "GET", base+"/stamp", "127.0.0.1:"+port); code != 200 || body != "42" {
 		t.Errorf("/stamp = %d %q", code, body)
 	}
+	// 読み終わったあと（logw は黙っている）でも、合っている ?key= で開かれたらターミナルに警告を出す
+	oldKeyWarn = sync.Once{}
+	defer func() { oldKeyWarn = sync.Once{} }()
+	if code, _, _ := fetchHost(t, "GET", base+"/?key="+key, "localhost:"+port); code != 403 {
+		t.Errorf("以前の版の ?key= = %d, want 403", code)
+	}
+	if s := out.String(); !strings.Contains(s, "key in the address") || strings.Contains(s, key) {
+		t.Errorf("読み終わったあとの ?key= で、鍵を含まない警告を出すはず: %q", s)
+	}
 	// 以前の版の Cookie だけでは通さない（Cookie はほかのポートのサーバーにも送られるので、鍵として使わない）
 	testKey = ""
 	if code, _, h := fetchHostCookie(t, base+"/data.json", "localhost:"+port, &http.Cookie{Name: "kiroku_key_" + port, Value: key}); code != 403 || !strings.Contains(h.Get("Set-Cookie"), "Max-Age=0") {
@@ -789,7 +798,7 @@ func TestLooksLikeRealServe(t *testing.T) {
 	t.Setenv("KIROKU_CONFIG_DIR", filepath.Join(t.TempDir(), "kiroku"))
 	key, _ := serveKey(true)
 	l := &live{snap: snapshot{gen: 1}}
-	srv := httptest.NewServer(requireKey("127.0.0.1:8484", key, "", l.handler()))
+	srv := httptest.NewServer(requireKey(io.Discard, "127.0.0.1:8484", key, "", l.handler()))
 	defer srv.Close()
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	if !looksLikeServe(addr) {
