@@ -127,12 +127,6 @@ func oldKeyCookie(addr string) string {
 	return "kiroku_key_" + port
 }
 
-// requireKey は、鍵を知っている画面にだけ next を見せる。
-// 鍵は X-Kiroku-Key ヘッダーでだけ受け付ける。Cookie は、ほかのポートのサーバーにも送られて盗まれうるので使わない。
-// ?code=<使い捨てのコード> で開かれたら、中継のページ（hopKeyPage）が鍵を localStorage にしまい、
-// それを消した URL へ移る。GET / とマニフェスト（keyless）だけは鍵なしで通す。そこで返すのは履歴を入れていない画面の骨組みか
-// 読み込み中の画面で、画面が localStorage の鍵を付けて data.json を読む（ブックマークなどの移動ではヘッダーを付けられないため）。
-// lang は --lang（"" ならブラウザーの言語）。中継のページと鍵のない案内の言語を、画面と同じ順で決めるのに使う。
 // oldKeyWarn は、合っている ?key= が来たことをターミナルに 1 度だけ出すため。
 var oldKeyWarn sync.Once
 
@@ -144,10 +138,18 @@ func keyFileHint() string {
 	return keyFile + " in kiroku's settings folder"
 }
 
+// requireKey は、鍵を知っている画面にだけ next を見せる。
+// 鍵は X-Kiroku-Key ヘッダーでだけ受け付ける。Cookie は、ほかのポートのサーバーにも送られて盗まれうるので使わない。
+// ?code=<使い捨てのコード> で開かれたら、中継のページ（hopKeyPage）が鍵を localStorage にしまい、
+// それを消した URL へ移る。GET / とマニフェスト（keyless）だけは鍵なしで通す。そこで返すのは履歴を入れていない画面の骨組みか
+// 読み込み中の画面で、画面が localStorage の鍵を付けて data.json を読む（ブックマークなどの移動ではヘッダーを付けられないため）。
+// lang は --lang（"" ならブラウザーの言語）。中継のページと鍵のない案内の言語を、画面と同じ順で決めるのに使う。
 func requireKey(addr, key, lang string, next http.Handler) http.Handler {
 	if !web.ValidLang(lang) {
 		lang = ""
 	}
+	// serve は最初の読み込みのあと logw を黙らせる（start）。警告はそのあとも出すので、いまの書き先を取っておく
+	out := logw
 	old := oldKeyCookie(addr)
 	_, port, _ := net.SplitHostPort(addr)
 	match := func(s string) bool { return subtle.ConstantTimeCompare([]byte(s), []byte(key)) == 1 }
@@ -162,8 +164,8 @@ func requireKey(addr, key, lang string, next http.Handler) http.Handler {
 			// あるので、ターミナルにも 1 度だけ、鍵の変え方を出す（鍵は変えない: 開いているほかのタブが使えなくなるので、変えるかは人が決める）
 			if match(q.Get("key")) {
 				oldKeyWarn.Do(func() {
-					fmt.Fprintf(logw, "%s a browser opened kiroku with the key in the address (?key=, from kiroku before 1.0). The key may be in that browser's history: to change it, stop kiroku serve, delete %s and start it again\n",
-						styleFor(logw).warn("!"), termMsg(keyFileHint()))
+					fmt.Fprintf(out, "%s a browser opened kiroku with the key in the address (?key=, from kiroku before 1.0). The key may be in that browser's history: to change it, stop kiroku serve, delete %s and start it again\n",
+						styleFor(out).warn("!"), termMsg(keyFileHint()))
 				})
 			}
 			lockedPage403(w, r, lang, oldKeyPage, oldKeyPageJA)

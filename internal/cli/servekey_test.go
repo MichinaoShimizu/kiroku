@@ -640,6 +640,7 @@ func TestOldKeyWarnsInTerminal(t *testing.T) {
 	t.Cleanup(func() { oldKeyWarn = sync.Once{} })
 	key := strings.Repeat("ab", 32)
 	h := requireKey("127.0.0.1:8484", key, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	logw = io.Discard // 最初の読み込みが終わったあと（live.start）と同じ。警告はそれでも出る
 	get := func(target string) int {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", target, nil)

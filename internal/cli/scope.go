@@ -157,6 +157,9 @@ func scoped(snap snapshot, p *period) snapshot {
 	meta["report"] = rep
 	delete(meta, "archive") // kiroku archive の保存場所と量も、渡す相手には関係がない
 	meta["git"], meta["push"] = commits, pushes
+	if _, ok := meta["models"]; ok { // 「モデル」の使い方も期間の分だけで作り直す（期間をまたぐセッションの、期間の外の応答も数えない）
+		meta["models"] = modelsIn(report.ModelDaysBetween(data, from, to))
+	}
 	// 週・月・日の区切りは書き出した人の時間帯なので、ほかの時間帯で開いても、画面はこの時計で見せる（デモと同じしくみ）
 	zone, off := p.from.Zone()
 	meta["scope"] = map[string]any{"mode": p.mode, "key": p.key, "from": from, "to": to, "offset": off, "zone": zone}
