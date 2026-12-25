@@ -48,7 +48,7 @@ func contextOf(e Event) float64 {
 }
 
 // ContextWindowAsOf は、収録したコンテキストウィンドウの時点。表を更新したら合わせて変える。
-const ContextWindowAsOf = "2026-11"
+const ContextWindowAsOf = "2026-12"
 
 const (
 	window200K = 200_000
@@ -56,8 +56,8 @@ const (
 )
 
 // ContextWindows は、Claude Code がモデルごとに使うコンテキストウィンドウ（トークン）。モデル ID の先頭一致で引く（長いキーが優先）。
-// 出典（2026-11 時点）:
-//   - https://platform.claude.com/docs/en/about-claude/models/overview （Fable 5.1・Opus 5.5・Sonnet 5.5 は 1M、Haiku 4.5 は 200K）
+// 出典（2026-12 時点）:
+//   - https://platform.claude.com/docs/en/about-claude/models/overview （Fable 5.2・Opus 5.6・Sonnet 5.6 は 1M、Haiku 4.5 は 200K）
 //   - https://platform.claude.com/docs/en/build-with-claude/context-windows （Fable・Mythos 5 / 5.1 / 5.2、Opus 4.6 以降、Sonnet 4.6 以降は 1M、
 //     ほかのモデルは Sonnet 4.5 も含めて 200K）
 //   - https://code.claude.com/docs/en/model-config （Claude Code では Fable のモデル（5.2・5.1・5）・Sonnet 5 以降・Opus 4.7 以降・Haiku 5.5 が 1M。
@@ -74,6 +74,7 @@ var ContextWindows = map[string]float64{
 	"claude-fable-5":    window1M,
 	"claude-mythos-5-1": window1M,
 	"claude-mythos-5":   window1M,
+	"claude-opus-5-6":   window1M,
 	"claude-opus-5-5":   window1M,
 	"claude-opus-5":     window1M,
 	"claude-opus-4-8":   window1M,
@@ -82,6 +83,7 @@ var ContextWindows = map[string]float64{
 	"claude-opus-4-5":   window200K,
 	"claude-opus-4-1":   window200K,
 	"claude-opus-4":     window200K,
+	"claude-sonnet-5-6": window1M,
 	"claude-sonnet-5-5": window1M,
 	"claude-sonnet-5":   window1M,
 	"claude-sonnet-4-6": window200K,
