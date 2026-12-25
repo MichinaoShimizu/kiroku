@@ -46,7 +46,12 @@ func ModelDays(data []*core.Session, days int) []ModelUse {
 	}
 	lt := time.Unix(int64(last), 0)
 	ws := unix(AddDays(Midnight(lt.Year(), lt.Month(), lt.Day(), time.Local), -days))
-	return modelUses(data, ws, last+1, func(t float64) float64 {
+	return ModelDaysBetween(data, ws, last+1)
+}
+
+// ModelDaysBetween は、from 以上 to 未満（UNIX 秒）の、日とモデルごとの使い方（並びは ModelDays と同じ）。
+func ModelDaysBetween(data []*core.Session, from, to float64) []ModelUse {
+	return modelUses(data, from, to, func(t float64) float64 {
 		x := time.Unix(int64(t), 0)
 		return unix(Midnight(x.Year(), x.Month(), x.Day(), time.Local))
 	})

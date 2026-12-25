@@ -9,6 +9,7 @@ import (
 
 	"github.com/MichinaoShimizu/kiroku/internal/core"
 	"github.com/MichinaoShimizu/kiroku/internal/gitlog"
+	"github.com/MichinaoShimizu/kiroku/internal/report"
 	"github.com/MichinaoShimizu/kiroku/internal/source"
 )
 
@@ -66,11 +67,20 @@ func TestScoped(t *testing.T) {
 		sess("in", at(10, 7, 10), at(10, 7, 12)),
 		sess("after", at(10, 13, 10), at(10, 13, 11)),
 	}
+	// 期間をまたぐセッションにも、期間の外の応答がある
+	use := func(i int, model string, t float64) {
+		data[i].UEv = append(data[i].UEv, core.Event{T: &t, Model: model, U: core.Tokens{In: 1}})
+	}
+	use(0, "before-model", at(9, 21, 10))
+	use(1, "cross-out", at(10, 4, 23))
+	use(1, "cross-in", at(10, 5, 0))
+	use(2, "in-model", at(10, 7, 11))
+	use(3, "after-model", at(10, 13, 10))
 	commits := []gitlog.Commit{{Hash: "a", T: at(9, 21, 10), Project: "app"}, {Hash: "b", T: at(10, 7, 11), Project: "app"}}
 	pushes := []gitlog.Push{{T: at(10, 7, 11), Project: "app"}, {T: at(10, 13, 11), Project: "app"}}
 	rep := []source.Report{{Name: "Claude Code", N: 4, Oldest: at(9, 21, 10), IDs: []string{"before", "cross", "in", "after"},
 		Keep: &source.Retention{Days: 30, Setting: "cleanupPeriodDays"}}, {Name: "Codex", Where: "/x/.codex"}}
-	snap := snapshot{data: data, rep: rep, meta: map[string]any{"git": commits, "push": pushes, "report": rep, "archive": map[string]any{"dir": "/Users/me/kept"}}}
+	snap := snapshot{data: data, rep: rep, meta: map[string]any{"git": commits, "push": pushes, "report": rep, "archive": map[string]any{"dir": "/Users/me/kept"}, "models": modelsMeta(data)}}
 	p, _ := parsePeriod("2026-10-07", "", time.Now())
 	got := scoped(snap, p)
 	var ids []string
@@ -96,6 +106,13 @@ func TestScoped(t *testing.T) {
 	}
 	if rs := got.meta["report"].([]source.Report); len(rs) != 1 || rs[0].N != 2 || rs[0].Oldest != 0 || rs[0].Keep != nil {
 		t.Errorf("Data sources（使っていないエージェントは出さない）: %+v", rs)
+	}
+	var used []string
+	for _, u := range got.meta["models"].(map[string]any)["use"].([]report.ModelUse) {
+		used = append(used, u.Model)
+	}
+	if strings.Join(used, ",") != "cross-in,in-model" {
+		t.Errorf("期間の外のモデルの使い方が入っている（または足りない）: %v", used)
 	}
 	if _, ok := got.meta["archive"]; ok {
 		t.Error("kiroku archive の保存場所が残っている")
