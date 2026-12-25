@@ -189,7 +189,7 @@ func TextOf(content any) string {
 
 // ReadJSONL は 1 行ずつ JSON を読む。壊れた行は飛ばす。名前が .zst で終わるファイルは zstd で圧縮されたものとして読む。
 // 開けない・途中で読めなくなったときはエラーを返す（それまでに読めた行は fn に渡してある）。
-// MaxLine より長い行は飛ばして続きを読み、最後にそのことをエラーで返す（読めないファイルとして知らせる）。
+// MaxLine より長い行と、.zst の中の値が MaxValues より多い行は飛ばして続きを読み、最後にそのことをエラーで返す（読めないファイルとして知らせる）。
 // ふつうのファイルでないもの（名前つきパイプなど）は開かずにエラーを返す（OpenRegular）。
 func ReadJSONL(path string, fn func(Obj)) error {
 	return ReadJSONLBad(path, fn, nil)
@@ -209,30 +209,69 @@ func ReadJSONLBad(path string, fn func(Obj), bad *int) error {
 			return err
 		}
 		defer d.Close()
-		return readJSONLFrom(d, fn, bad)
+		return readJSONLFrom(d, fn, bad, true)
 	}
-	return readJSONLFrom(f, fn, bad)
+	return readJSONLFrom(f, fn, bad, false)
 }
 
-// NewZstdFileReader は、.zst のファイルを、ほどいた大きさが MaxZstd に収まるときだけ読む NewZstdReader。
-// 収まらなければ ErrZstdTooLarge を返し、行を 1 つも渡さない。上限まで読んでから知らせると、数百 KB の展開爆弾でも
+// NewZstdFileReader は、.zst のファイルを、ほどいた大きさが上限（zstdLimit）に収まり、行が多すぎない（zstdFreeLines）ときだけ
+// 読む NewZstdReader。そうでなければ ErrZstdTooLarge か ErrZstdTooManyLines を返し、行を 1 つも渡さない。上限まで読んでから知らせると、数百 KB の展開爆弾でも
 // 1 GiB 分の行を読んで覚え、何 GiB ものメモリと何十秒もかけたうえ、読めないと言ったファイルの中身を画面に出していた。
-// 先に中身を捨てながら最後までほどいて大きさを確かめる（ほどくのは JSON を読むよりずっと速い。200 MiB で 0.1 秒ほど）。
+// 先に中身を捨てながら最後までほどいて大きさと行の数を確かめる（ほどくのは JSON を読むよりずっと速い。200 MiB で 0.1 秒ほど）。
 // ほかの読めなさ（壊れた .zst）は、今までどおり読めたところまでを読む。
 func NewZstdFileReader(f *os.File) (*ZstdReader, error) {
 	z, err := NewZstdReader(f)
 	if err != nil {
 		return nil, err
 	}
-	_, err = io.Copy(io.Discard, z)
+	fi, err := f.Stat()
+	if err != nil {
+		z.Close()
+		return nil, err
+	}
+	var lines lineCounter
+	_, err = io.Copy(&lines, z)
 	z.Close()
 	if errors.Is(err, ErrZstdTooLarge) {
 		return nil, err
+	}
+	if int64(lines) > max(zstdFreeLines, fi.Size()) {
+		return nil, ErrZstdTooManyLines
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
 	return NewZstdReader(f)
+}
+
+// MaxValues は、.zst の中の 1 行と、文字列に入った JSON（ツールの引数・結果）の、値の数の上限。[{},{},…] のような行は、JSON を読むと元の大きさの何十倍ものメモリを使う
+// （62 MiB の 1 行で 3 GB を超える。圧縮すると数 KB）。ほんとうの履歴の大きな行は、長い文や画像（1 つの文字列）で、
+// 会話の全体を書き直す Codex の compacted の行でも、値は数十万まで。超えるものは JSON として読まない。圧縮していないファイルの行は、
+// 小さなファイルで大きなメモリを使わせられないので数えない（Crew の使用量の記録などを飛ばすと、隠す会話の ID を見落とす）。テストで小さくする。
+var MaxValues = 2 << 20
+
+// TooManyValues は、1 行の JSON の値が MaxValues より多いか（文字列の外の , [ { : を数える。JSON として正しいかは見ない）。
+// 値 1 つにこのどれかが 1 つ要るので、MaxValues バイトまでの行は数えなくてよい（ふつうの行の読み込みは遅くならない）。
+func TooManyValues[T string | []byte](line T) bool {
+	if len(line) <= MaxValues {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ',', '[', '{', ':':
+			if n++; n > MaxValues {
+				return true
+			}
+		case '"': // 文字列の終わりまで飛ばす
+			for i++; i < len(line) && line[i] != '"'; i++ {
+				if line[i] == '\\' {
+					i++
+				}
+			}
+		}
+	}
+	return false
 }
 
 // MaxLine は 1 行の上限（バイト）。壊れたファイルやわざと作ったファイルで、メモリを使い切らないため。
@@ -251,30 +290,72 @@ const (
 // 超えたらそこで読むのをやめ、ErrZstdTooLarge を返す（黙って切らず、読めないファイルとして知らせる）。テストで小さくする。
 var MaxZstd int64 = 1 << 30
 
-// ErrZstdTooLarge は、.zst をほどいた大きさが MaxZstd を超えたこと。
+// 小さいのに大きくふくらむ .zst（同じ行のくり返しは 9000 倍ほどになる）を、圧縮した大きさと比べて断るための値。
+// MaxZstd に収まっていても、読んだものを覚えるので、128 KB のファイルが何 GB ものメモリを使っていた。
+// 小さな .zst の話で、使うメモリの合計の上限ではない（大きなファイルやたくさんのファイルなら、読んだ分だけ使う）。
+//   - zstdMaxRatio: 圧縮した大きさの何倍までほどくか（zstdFreeSize までは問わない）。ほんとうの履歴はふつう 10〜20 倍、
+//     同じ 20 KB の出力を 5000 回くり返した会話で 300〜500 倍（同じ 80 KB を 3000 回だと 2000 倍を超えて読めないが、まずない）
+//   - zstdFreeLines: 行の数がこれを超え、圧縮したバイト数よりも多ければ読まない。メモリを多く使うのは短い記録が何百万行も
+//     あるとき。ほんとうの履歴は行ごとに時刻や ID が違うので、1 行に何バイトも要る
+const (
+	zstdMaxRatio  = 1000
+	zstdFreeSize  = 16 << 20
+	zstdFreeLines = 100_000
+)
+
+// zstdLimit は、圧縮した大きさが size のファイルを、何バイトまでほどいてよいか。
+func zstdLimit(size int64) int64 {
+	if size >= MaxZstd/zstdMaxRatio { // 掛け算であふれないように、先に比べる
+		return MaxZstd
+	}
+	return min(MaxZstd, max(zstdFreeSize, size*zstdMaxRatio))
+}
+
+// ErrZstdTooManyLines は、.zst の行の数が、圧縮した大きさの割に多すぎること（zstdFreeLines）。
+var ErrZstdTooManyLines = errors.New("too many lines for its compressed size")
+
+// lineCounter は、書かれた中身の行の数だけを数えて捨てる。
+type lineCounter int64
+
+func (c *lineCounter) Write(p []byte) (int, error) {
+	*c += lineCounter(bytes.Count(p, []byte{'\n'}))
+	return len(p), nil
+}
+
+// ErrZstdTooLarge は、.zst をほどいた大きさが上限（MaxZstd か、圧縮した大きさの zstdMaxRatio 倍）を超えたこと。
 var ErrZstdTooLarge = errors.New("decompressed size exceeds the limit")
 
 // ZstdReader は、使うメモリとほどく大きさに上限をつけた zstd の読み手（NewZstdReader）。
 type ZstdReader struct {
-	d    *zstd.Decoder
-	left int64 // あと何バイトほどいてよいか
+	d     *zstd.Decoder
+	limit int64 // 何バイトまでほどいてよいか
+	left  int64 // あと何バイトほどいてよいか
 }
 
-// NewZstdReader は、使うメモリとほどく大きさ（MaxZstd）に上限をつけた zstd の読み手（履歴のコピーや Codex の圧縮した履歴を読む）。
+// NewZstdReader は、使うメモリとほどく大きさに上限をつけた zstd の読み手（履歴のコピーや Codex の圧縮した履歴を読む）。
+// ほどく大きさの上限は MaxZstd。r がファイルなら、圧縮した大きさの割にふくらみすぎるものも断る（zstdLimit）。
 func NewZstdReader(r io.Reader) (*ZstdReader, error) {
+	limit := MaxZstd
+	if f, ok := r.(*os.File); ok {
+		fi, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		limit = zstdLimit(fi.Size())
+	}
 	// WithDecoderConcurrency(1) で、ほどくのを呼んだゴルーチンの中で行う。ほかのゴルーチンで panic すると kiroku serve ごと
 	// 止まるが、同じゴルーチンなら Read の recover で「読めないファイル」として知らせられる。
 	d, err := zstd.NewReader(r, zstd.WithDecoderMaxMemory(zstdMaxMemory), zstd.WithDecoderMaxWindow(zstdMaxWindow), zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return nil, err
 	}
-	return &ZstdReader{d: d, left: MaxZstd}, nil
+	return &ZstdReader{d: d, limit: limit, left: limit}, nil
 }
 
 // ErrZstdPanic は、壊れた .zst をほどく途中でライブラリが panic したこと（GHSA-fpmh-frq8-7rj8 のような不具合）。
 var ErrZstdPanic = errors.New("zstd decoder failed")
 
-// Read はほどいた中身を読む。MaxZstd を超えるところまで来たら、上限までを返したあと ErrZstdTooLarge を返す。
+// Read はほどいた中身を読む。上限を超えるところまで来たら、上限までを返したあと ErrZstdTooLarge を返す。
 // ほどく途中の panic は ErrZstdPanic にする（1 つの壊れたファイルで kiroku を止めない）。
 func (z *ZstdReader) Read(p []byte) (n int, err error) {
 	defer func() {
@@ -292,6 +373,9 @@ func (z *ZstdReader) read(p []byte) (int, error) {
 		for {
 			n, err := z.d.Read(one[:])
 			if n > 0 {
+				if z.limit < MaxZstd {
+					return 0, fmt.Errorf("%w of %d MiB for a compressed file of its size", ErrZstdTooLarge, z.limit>>20)
+				}
 				return 0, fmt.Errorf("%w of %s", ErrZstdTooLarge, sizeLimit64(MaxZstd))
 			}
 			if err != nil {
@@ -359,18 +443,19 @@ func sizeLimit64(n int64) string {
 var lineReaders = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 1<<20) }}
 
 // ReadJSONLFrom は ReadJSONL の io.Reader 版（圧縮されたファイルなど）。
-func ReadJSONLFrom(src io.Reader, fn func(Obj)) error {
-	return readJSONLFrom(src, fn, nil)
+// zst は、ほどいた .zst を読むとき。値が MaxValues より多い行を飛ばす（MaxLine より長い行と同じく、最後にエラーで知らせる）。
+func ReadJSONLFrom(src io.Reader, fn func(Obj), zst bool) error {
+	return readJSONLFrom(src, fn, nil, zst)
 }
 
-func readJSONLFrom(src io.Reader, fn func(Obj), bad *int) error {
+func readJSONLFrom(src io.Reader, fn func(Obj), bad *int, zst bool) error {
 	r := lineReaders.Get().(*bufio.Reader)
 	r.Reset(src)
 	defer func() {
 		r.Reset(nil) // src をつかんだままにしない
 		lineReaders.Put(r)
 	}()
-	skipped := 0
+	skipped, dense := 0, 0
 	var buf []byte // 1 行の入れ物。json.Unmarshal は中身を写すので、次の行で使い回せる
 	for {
 		line, long, err := readLine(r, MaxLine, buf[:0])
@@ -379,6 +464,8 @@ func readJSONLFrom(src io.Reader, fn func(Obj), bad *int) error {
 		}
 		if long {
 			skipped++
+		} else if zst && TooManyValues(line) {
+			dense++
 		} else if len(line) > 0 {
 			var v any
 			m := Obj(nil)
@@ -392,8 +479,15 @@ func readJSONLFrom(src io.Reader, fn func(Obj), bad *int) error {
 			}
 		}
 		if err == io.EOF {
+			var errs []string
 			if skipped > 0 {
-				return fmt.Errorf("skipped %d line(s) longer than %s", skipped, lineLimit())
+				errs = append(errs, fmt.Sprintf("skipped %d line(s) longer than %s", skipped, lineLimit()))
+			}
+			if dense > 0 {
+				errs = append(errs, fmt.Sprintf("skipped %d line(s) with more than %d JSON values", dense, MaxValues))
+			}
+			if len(errs) > 0 {
+				return errors.New(strings.Join(errs, "; "))
 			}
 			return nil
 		}

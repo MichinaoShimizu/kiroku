@@ -21,7 +21,7 @@ func TestReadJSONLLongLine(t *testing.T) {
 	long := `{"n":"` + strings.Repeat("x", 3<<20) + `"}`             // バッファ（1 MiB）より長い行も
 	text := `{"n":1}` + "\n" + long + "\n" + `{"n":2}` + "\n" + long // 最後の行は改行なし
 	var got []string
-	err := ReadJSONLFrom(strings.NewReader(text), func(o Obj) { got = append(got, fmt.Sprint(o["n"])) })
+	err := ReadJSONLFrom(strings.NewReader(text), func(o Obj) { got = append(got, fmt.Sprint(o["n"])) }, false)
 	if strings.Join(got, ",") != "1,2" {
 		t.Errorf("読めた行 = %v", got)
 	}
@@ -35,7 +35,7 @@ func TestReadJSONLLongLine(t *testing.T) {
 		t.Fatalf("len = %d", len(ok))
 	}
 	n := 0
-	if err := ReadJSONLFrom(strings.NewReader(ok), func(Obj) { n++ }); err != nil || n != 1 {
+	if err := ReadJSONLFrom(strings.NewReader(ok), func(Obj) { n++ }, false); err != nil || n != 1 {
 		t.Errorf("上限ちょうど: n = %d, err = %v", n, err)
 	}
 
