@@ -490,7 +490,7 @@ var crewMetaMark = []byte(`"metadata"`)
 
 // crewFilePrivate は、Crew の会話の記録のファイル（.zst のコピーも）のどれかの行が、中身を残さない会話のメタデータか。
 // 1 行目の BOM は読み飛ばす（Crew の json.loads は BOM のある行を読めず、中身を残さない側に倒す）。
-// 1 行目が長すぎて読めない（core.MaxLine を超える）か、memory_mode を含むのに読めないときも、中身を残さない会話とみなす
+// 1 行目が長すぎて読めない（core.MaxLine を超える）か、.zst に値の多すぎる行（core.MaxValues を超える）があるか、memory_mode を含むのに読めないときも、中身を残さない会話とみなす
 // （Crew もメタデータの行を読めなければ断る。history_derivation.py の memory_mode_from_header_line）。
 // ない・ふつうのファイルでないものは false。開けない・ほどけない（壊れた .zst）・途中で読めないものは、
 // メタデータを確かめられないので中身を残さない会話とみなす（閉じる側に倒す）。
@@ -502,7 +502,8 @@ func crewFilePrivate(path string) bool {
 	}
 	defer f.Close()
 	var src io.Reader = f
-	if strings.HasSuffix(path, ".zst") {
+	zst := strings.HasSuffix(path, ".zst")
+	if zst {
 		d, err := core.NewZstdFileReader(f)
 		if err != nil {
 			return true
@@ -513,6 +514,9 @@ func crewFilePrivate(path string) bool {
 	r := bufio.NewReaderSize(src, 1<<16)
 	for first := true; ; first = false {
 		line, tooLong, err := core.ReadLine(r, core.MaxLine)
+		if zst && core.TooManyValues(line) {
+			return true // crewJSONL が飛ばす行。メタデータかもしれないので、閉じる側に倒す
+		}
 		if first {
 			if tooLong {
 				return true
@@ -556,7 +560,8 @@ func crewJSONL(path string, fn func(core.Obj)) error {
 	}
 	defer f.Close()
 	var src io.Reader = f
-	if strings.HasSuffix(path, ".zst") {
+	zst := strings.HasSuffix(path, ".zst")
+	if zst {
 		d, err := core.NewZstdFileReader(f)
 		if err != nil {
 			return err
@@ -568,7 +573,7 @@ func crewJSONL(path string, fn func(core.Obj)) error {
 	if b, _ := r.Peek(len(crewBOM)); bytes.Equal(b, crewBOM) {
 		_, _ = r.Discard(len(crewBOM))
 	}
-	return core.ReadJSONLFrom(r, fn)
+	return core.ReadJSONLFrom(r, fn, zst)
 }
 
 // hideCrew は、中身を残さない会話から、会話の中身から読んだものを消し、決まったタイトルにする（core.Builder.HideText）。

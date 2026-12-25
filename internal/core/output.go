@@ -425,7 +425,7 @@ var exitCodeRe = regexp.MustCompile(`(?m)^(?:Exit code:|Process exited with code
 // 失敗とわからないものは失敗にしない（Claude Code の is_error がない結果と同じ）。
 func ResultFailed(text string) bool {
 	t := strings.TrimSpace(text)
-	if strings.HasPrefix(t, "{") {
+	if strings.HasPrefix(t, "{") && !TooManyValues(t) {
 		d := json.NewDecoder(strings.NewReader(t))
 		d.UseNumber() // 1e400 のような数でも読めるように（読めないと失敗を見落とす）
 		var m map[string]any
