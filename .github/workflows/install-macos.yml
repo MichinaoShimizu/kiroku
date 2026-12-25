@@ -1,0 +1,33 @@
+name: Install (macOS)
+
+# install.sh が macOS で最新のリリースを落として置けるか（shasum の道）。Linux は ci.yml の install-script が毎回見る。
+# GitHub の macOS のランナーは空きが足りないことがあり、待ったまま打ち切られると CI 全体が失敗に見える。
+# 結果は install.sh とリリースでしか変わらないので、install.sh かこの確認を変えたときと、週 1 回だけ動かす。
+on:
+  push:
+    branches: [main]
+    paths: ["install.sh", "tools/install-check.sh", ".github/workflows/install-macos.yml"]
+  pull_request:
+    paths: ["install.sh", "tools/install-check.sh", ".github/workflows/install-macos.yml"]
+  schedule:
+    - cron: "37 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-script:
+    name: install-script (macos-latest)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      attestations: read # gh attestation verify で、リリースの出どころの証明を読む
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # トークンを .git に残さない（後のステップから読めないように）
+      - name: install
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tools/install-check.sh "$RUNNER_TEMP/install-check"
